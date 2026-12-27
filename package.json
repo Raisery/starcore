@@ -1,0 +1,11 @@
+{
+  "name": "starcore",
+  "private": true,
+  "packageManager": "pnpm@10.33.4",
+  "scripts": {
+    "dev": "pnpm --filter @starcore/web dev",
+    "build": "pnpm --filter @starcore/web build",
+    "core": "cargo run -p starcore-server",
+    "test": "cargo test --workspace"
+  }
+}
