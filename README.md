@@ -1,6 +1,6 @@
 # StarCore
 
-Local-first cockpit manager for Star Citizen. Design workflows, virtual lighting, and a remote dashboard from **simulated** telemetry today, and from the official SDK later — without inventing game fields.
+Local-first cockpit manager for Star Citizen. Design workflows, virtual lighting, and a remote dashboard from **simulated** or **official GameTelemetryService** telemetry — without inventing game fields.
 
 This MVP is a **real interactive app**: a Rust event core (`Tokio` + `Axum` + `SQLite`) plus a React desktop UI. It is not a static mock.
 
@@ -67,7 +67,7 @@ Create/edit the same rule in **Workflow Studio**. Conditions support nested AND/
 ## Architecture
 
 ```
-[TelemetryAdapter]  simulator now; official SDK stub
+[TelemetryAdapter]  simulator or official SDK (one live connection)
         |
         v
 [Core event bus] --> [Workflow engine] --> [Action adapters]
@@ -78,7 +78,7 @@ Create/edit the same rule in **Workflow Studio**. Conditions support nested AND/
 
 The engine never depends on RGB, audio, or device crates. Modules register capabilities and lifecycle. Workflows are versioned JSON (`format: 1`).
 
-Telemetry field paths follow **Star Citizen SDK 5.0.0 / Telemetry API 5.0.4** (`sc.game.telemetry.v1`). See [docs/telemetry.md](docs/telemetry.md). The official adapter is **not implemented** (no connection to `localhost:2942`).
+Telemetry field paths follow **Star Citizen SDK 5.0.0 / Telemetry API 5.0.4** (`sc.game.telemetry.v1`). See [docs/telemetry.md](docs/telemetry.md). Settings switch the simulator and the official adapter (`127.0.0.1:2942`). Only one live game connection.
 
 ## Implemented vs stubbed
 
@@ -86,7 +86,7 @@ Telemetry field paths follow **Star Citizen SDK 5.0.0 / Telemetry API 5.0.4** (`
 
 - Modular registry (enable/status/capabilities)
 - Navigable UI: Overview, Workflows, Cockpit Studio, Lighting Studio, Voice, Input, Telemetry Explorer, Profiles, Devices, Settings
-- Telemetry simulator (same `TelemetryAdapter` trait as the future SDK client)
+- Telemetry simulator and official SDK client (same `TelemetryAdapter` trait)
 - Workflow engine: nested AND/OR/NOT, comparators, hysteresis, cooldown, OnEnter / OnExit / WhileTrue / OnEvent / Once / Manual, loop guard, interpolation `{{field.path}}`
 - Workflow Studio: create, edit, enable, duplicate, delete, import/export, test
 - Virtual RGB + interactive preview, priority stack, restore on exit, duplicate-command suppression
@@ -97,8 +97,9 @@ Telemetry field paths follow **Star Citizen SDK 5.0.0 / Telemetry API 5.0.4** (`
 
 **Visible stubs (not faked)**
 
-- Official Star Citizen SDK (`GameTelemetryService` on `127.0.0.1:2942`)
-- `ListTriggerableActions` / `TriggerGameAction` — automatic workflows **cannot** fire game actions (backend permission)
+- Automatic workflows **cannot** fire `TriggerGameAction` (backend `PermissionDenied`; player intent required)
+- Vehicle annunciators / weapons settings are mapped from the proto but not shown as first-class Explorer rows
+- `GameDebugInfo.vram` / `network` / `server` (optional debug subgroups)
 - Voice Assistant (JARVIS)
 - Input Studio hardware (HOTAS / keyboard capture)
 - OpenRGB, WLED, VIRPIL vendor lighting
@@ -113,4 +114,4 @@ cargo test --workspace
 
 ## License
 
-MIT. Star Citizen and related marks belong to Cloud Imperium Games. This project is unofficial and talks only to documented local APIs (simulator now; official SDK later).
+MIT. Star Citizen and related marks belong to Cloud Imperium Games. This project is unofficial and talks only to documented local APIs (simulator and official Telemetry API).

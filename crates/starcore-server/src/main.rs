@@ -19,14 +19,15 @@ use starcore_core::events::CoreEvent;
 use starcore_core::modules::ModuleLifecycle;
 use starcore_core::telemetry::TelemetrySource;
 use starcore_engine::WorkflowRuntime;
-use starcore_sim::{OfficialSdkAdapter, Simulator};
+use starcore_sdk::SdkTelemetryAdapter;
+use starcore_sim::Simulator;
 use tokio::net::TcpListener;
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
 
-use crate::adapters::{AudioAdapter, DashboardAdapter, GameActionStub, NotifyAdapter, VoiceStub};
+use crate::adapters::{AudioAdapter, DashboardAdapter, GameActionExecutor, NotifyAdapter, VoiceStub};
 use crate::app::AppState;
 use crate::lighting::VirtualRgb;
 use crate::persist::Store;
@@ -43,7 +44,7 @@ async fn main() {
 
     let bus = starcore_core::events::EventBus::new();
     let sim = Arc::new(Simulator::new());
-    let sdk = Arc::new(OfficialSdkAdapter);
+    let sdk = Arc::new(SdkTelemetryAdapter::new());
     let lighting = Arc::new(VirtualRgb::new(bus.clone()));
 
     let executors: Vec<Arc<dyn starcore_core::actions::ActionExecutor>> = vec![
@@ -51,7 +52,7 @@ async fn main() {
         Arc::new(NotifyAdapter::new(bus.clone())),
         Arc::new(AudioAdapter::new(bus.clone())),
         Arc::new(VoiceStub),
-        Arc::new(GameActionStub),
+        Arc::new(GameActionExecutor::new(sdk.clone())),
         Arc::new(DashboardAdapter::new(bus.clone())),
     ];
     let engine = Arc::new(WorkflowRuntime::new(bus.clone(), executors));
@@ -120,6 +121,28 @@ async fn main() {
         });
     }
 
+    {
+        let state = state.clone();
+        let mut rx = state.sdk.subscribe();
+        tokio::spawn(async move {
+            loop {
+                match rx.recv().await {
+                    Ok(snap) => {
+                        if *state.active_source.read().await != TelemetrySource::OfficialSdk {
+                            continue;
+                        }
+                        state.bus.publish(CoreEvent::Telemetry {
+                            snapshot: snap.clone(),
+                        });
+                        let _ = state.engine.on_telemetry(snap).await;
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
+    }
+
     let api = Router::new()
         .route("/api/health", get(api::health))
         .route("/api/modules", get(api::get_modules))
@@ -127,6 +150,7 @@ async fn main() {
         .route("/api/telemetry/catalog", get(api::get_catalog))
         .route("/api/telemetry/sim", axum::routing::patch(api::patch_sim))
         .route("/api/telemetry/adapter", post(api::set_adapter))
+        .route("/api/telemetry/actions", get(api::list_actions).post(api::trigger_action))
         .route("/api/workflows", get(api::list_workflows).put(api::put_workflow).post(api::put_workflow))
         .route("/api/workflows/import", post(api::import_workflow))
         .route("/api/workflows/seed-fuel", post(api::seed_fuel))

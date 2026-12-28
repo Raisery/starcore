@@ -1,7 +1,7 @@
 //! StarCore shared contracts.
 //!
 //! The workflow engine depends only on these traits and types. Concrete
-//! adapters (simulator, virtual RGB, future official SDK) live outside.
+//! adapters (simulator, virtual RGB, official SDK) live outside.
 
 pub mod actions;
 pub mod error;
@@ -16,6 +16,7 @@ pub use modules::{
     Capability, ModuleInfo, ModuleKind, ModuleLifecycle, ModuleRegistry, ModuleStatus,
 };
 pub use telemetry::{
-    FieldDescriptor, FieldType, FieldValue, TelemetryAdapter, TelemetryPatch, TelemetrySnapshot,
-    TelemetrySource,
+    FieldDescriptor, FieldType, FieldValue, GameActionResult, TelemetryAdapter, TelemetryPatch,
+    TelemetrySnapshot, TelemetrySource, TriggerableActionInfo, default_flight_settings,
+    empty_flight_settings,
 };

@@ -1,6 +1,9 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n/useT";
+import { api } from "@/lib/api";
+import type { TriggerableAction } from "@/lib/types";
 import { getPath } from "@/lib/utils";
 import { useApp } from "@/store/useApp";
 
@@ -9,6 +12,9 @@ export function TelemetryExplorer() {
   const catalog = useApp((s) => s.catalog);
   const telemetry = useApp((s) => s.telemetry);
   const [q, setQ] = useState("");
+  const [actions, setActions] = useState<TriggerableAction[]>([]);
+  const [note, setNote] = useState("");
+  const [msg, setMsg] = useState("");
   const rows = useMemo(() => {
     const s = q.toLowerCase();
     return catalog.filter(
@@ -18,18 +24,35 @@ export function TelemetryExplorer() {
     );
   }, [catalog, q]);
 
+  const live = telemetry && !telemetry.meta.simulated;
+
+  useEffect(() => {
+    void api.actions().then((r) => {
+      setActions(r.actions ?? []);
+      setNote(r.note ?? "");
+    }).catch(() => setActions([]));
+  }, [telemetry?.meta.source, telemetry?.meta.connected]);
+
   return (
     <div className="space-y-4">
       <h1 className="font-display text-4xl">{t.tel.title}</h1>
       <p className="text-sm text-white/50">{t.tel.official}</p>
-      {telemetry?.meta.simulated && <Badge tone="orange">{t.simulated}</Badge>}
+      <div className="flex gap-2 flex-wrap">
+        {telemetry?.meta.simulated && <Badge tone="orange">{t.simulated}</Badge>}
+        {live && <Badge tone="cyan">{t.live}</Badge>}
+        <Badge tone={telemetry?.meta.connected ? "green" : "red"}>
+          {telemetry?.meta.connected ? t.connected : t.disconnected}
+        </Badge>
+        {telemetry?.meta.stale && <Badge tone="red">{t.stale}</Badge>}
+      </div>
+      <p className="text-xs text-white/40">{telemetry?.meta.adapter_status}</p>
       <input
         value={q}
         onChange={(e) => setQ(e.target.value)}
         placeholder={t.tel.search}
         className="w-full bg-night-900 border border-cyan-400/20 rounded-md px-3 py-2 text-sm"
       />
-      <div className="panel overflow-auto max-h-[70vh]">
+      <div className="panel overflow-auto max-h-[55vh]">
         <table className="w-full text-sm">
           <thead className="text-left text-white/40">
             <tr>
@@ -42,10 +65,15 @@ export function TelemetryExplorer() {
           <tbody>
             {rows.map((f) => {
               const v = getPath(telemetry, f.path);
+              const disconnectedLive = Boolean(live && !telemetry?.meta.connected && !f.path.startsWith("meta."));
+              const missing = v === undefined || v === null || disconnectedLive;
+              const stale = Boolean(telemetry?.meta.stale) && !missing;
               return (
                 <tr key={f.path} className="border-t border-white/5">
                   <td className="p-3 font-mono text-cyan-200 text-xs">{f.path}</td>
-                  <td className="p-3 font-mono">{fmt(v)}</td>
+                  <td className={`p-3 font-mono ${missing ? "text-white/30" : stale ? "text-orange-200" : ""}`}>
+                    {missing ? t.unavailable : fmt(v)}
+                  </td>
                   <td className="p-3 text-white/40">{f.unit ?? ""}</td>
                   <td className="p-3 text-white/50 text-xs">{f.description}</td>
                 </tr>
@@ -53,6 +81,36 @@ export function TelemetryExplorer() {
             })}
           </tbody>
         </table>
+      </div>
+      <div className="panel p-4 space-y-3">
+        <div className="hud-label">{t.tel.actions}</div>
+        {actions.length === 0 && <p className="text-sm text-white/50">{note || t.tel.noActions}</p>}
+        <ul className="space-y-2">
+          {actions.map((a) => (
+            <li key={a.action_name} className="flex items-center justify-between gap-2 text-sm">
+              <div>
+                <span className="font-mono text-cyan-200">{a.action_name}</span>
+                <span className="text-white/40 ml-2">{a.category}</span>
+                {a.holdable && <Badge tone="muted">holdable</Badge>}
+              </div>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={async () => {
+                  try {
+                    await api.triggerAction(a.action_name);
+                    setMsg(`${a.action_name} sent`);
+                  } catch (e) {
+                    setMsg(e instanceof Error ? e.message : "error");
+                  }
+                }}
+              >
+                {t.tel.trigger}
+              </Button>
+            </li>
+          ))}
+        </ul>
+        {msg && <p className="text-xs text-orange-200">{msg}</p>}
       </div>
     </div>
   );

@@ -92,15 +92,34 @@ export function SettingsPage() {
   const t = useT();
   const locale = useApp((s) => s.locale);
   const setLocale = useApp((s) => s.setLocale);
+  const telemetry = useApp((s) => s.telemetry);
   const [host, setHost] = useState("127.0.0.1:2942");
   const [pword, setPword] = useState("");
+  const [adapter, setAdapter] = useState<"simulator" | "official_sdk">("simulator");
   const [msg, setMsg] = useState("");
   useEffect(() => {
     void api.settings().then((s) => {
       setHost(String(s.sdkHost ?? "127.0.0.1:2942"));
       setPword(String(s.pword ?? ""));
+      setAdapter(s.adapter === "official_sdk" ? "official_sdk" : "simulator");
     });
   }, []);
+  useEffect(() => {
+    if (telemetry?.meta.source === "official_sdk") setAdapter("official_sdk");
+    if (telemetry?.meta.source === "simulator") setAdapter("simulator");
+  }, [telemetry?.meta.source]);
+
+  const switchAdapter = async (kind: "simulator" | "official_sdk") => {
+    setMsg(t.settings.connecting);
+    try {
+      await api.saveSettings({ locale, adapter: kind, sdkHost: host, pword, theme: "night" });
+      await api.setAdapter(kind);
+      setAdapter(kind);
+      setMsg("");
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : t.stub);
+    }
+  };
 
   return (
     <div className="space-y-6 max-w-xl">
@@ -119,20 +138,20 @@ export function SettingsPage() {
       <label className="block text-sm space-y-1">
         <span>{t.settings.adapter}</span>
         <div className="flex gap-2">
-          <Button onClick={() => void api.setAdapter("simulator")}>{t.settings.simulator}</Button>
           <Button
-            variant="ghost"
-            onClick={async () => {
-              try {
-                await api.setAdapter("official_sdk");
-              } catch (e) {
-                setMsg(e instanceof Error ? e.message : t.stub);
-              }
-            }}
+            variant={adapter === "simulator" ? "default" : "ghost"}
+            onClick={() => void switchAdapter("simulator")}
+          >
+            {t.settings.simulator}
+          </Button>
+          <Button
+            variant={adapter === "official_sdk" ? "default" : "ghost"}
+            onClick={() => void switchAdapter("official_sdk")}
           >
             {t.settings.sdk}
           </Button>
         </div>
+        <span className="text-xs text-white/40">{telemetry?.meta.adapter_status}</span>
       </label>
       <label className="block text-sm space-y-1">
         <span>{t.settings.host}</span>
@@ -155,7 +174,7 @@ export function SettingsPage() {
       </label>
       <Button
         onClick={async () => {
-          await api.saveSettings({ locale, adapter: "simulator", sdkHost: host, pword, theme: "night" });
+          await api.saveSettings({ locale, adapter, sdkHost: host, pword, theme: "night" });
           setMsg("saved");
         }}
       >

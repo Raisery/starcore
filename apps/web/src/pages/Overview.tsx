@@ -13,6 +13,8 @@ export function Overview() {
   const workflows = useApp((s) => s.workflows);
   const lighting = useApp((s) => s.lighting);
   const inst = telemetry?.vehicle?.state.flight?.instruments;
+  const live = telemetry && !telemetry.meta.simulated;
+  const shipMissing = live && telemetry.meta.connected && !telemetry.vehicle;
 
   return (
     <div className="space-y-6">
@@ -21,26 +23,34 @@ export function Overview() {
         <div className="panel p-4">
           <div className="hud-label">{t.overview.connection}</div>
           <p className="mt-2 text-lg">{telemetry?.meta.adapter_status ?? "—"}</p>
-          <div className="mt-2 flex gap-2">
+          <div className="mt-2 flex gap-2 flex-wrap">
             <Badge tone={telemetry?.meta.connected ? "green" : "red"}>
               {telemetry?.meta.connected ? t.connected : t.disconnected}
             </Badge>
             {telemetry?.meta.simulated && <Badge tone="orange">{t.simulated}</Badge>}
+            {live && <Badge tone="cyan">{t.live}</Badge>}
+            {telemetry?.meta.stale && <Badge tone="red">{t.stale}</Badge>}
           </div>
           <p className="text-xs text-white/40 mt-2">
-            Official SDK: GameTelemetryService localhost:2942 — not implemented.
+            GameTelemetryService · 127.0.0.1:2942 · Telemetry API 5.0.4
           </p>
         </div>
         <div className="panel p-4">
           <div className="hud-label">{t.overview.ship}</div>
-          <p className="font-display text-2xl mt-1">{telemetry?.vehicle?.state.name ?? "—"}</p>
-          <p className="text-sm text-white/50">{telemetry?.vehicle?.state.class_name}</p>
-          <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
-            <div>H2 {pct(inst?.hydrogen_fuel)}</div>
-            <div>Alt {fmtNum(inst?.altitude, 0)} m</div>
-            <div>Spd {fmtNum(inst?.speed, 0)} m/s</div>
-            <div>Shd {pct(telemetry?.vehicle?.state.shields?.level)}</div>
-          </div>
+          {shipMissing ? (
+            <p className="mt-2 text-sm text-white/50">{t.unavailable} — vehicle frame not present (on foot / menu)</p>
+          ) : (
+            <>
+              <p className="font-display text-2xl mt-1">{telemetry?.vehicle?.state.name ?? "—"}</p>
+              <p className="text-sm text-white/50">{telemetry?.vehicle?.state.class_name}</p>
+              <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
+                <div>H2 {pct(inst?.hydrogen_fuel)}</div>
+                <div>Alt {fmtNum(inst?.altitude, 0)} m</div>
+                <div>Spd {fmtNum(inst?.speed, 0)} m/s</div>
+                <div>Shd {pct(telemetry?.vehicle?.state.shields?.level)}</div>
+              </div>
+            </>
+          )}
         </div>
         <div className="panel p-4">
           <div className="hud-label">{t.overview.remote}</div>

@@ -1,0 +1,29 @@
+[package]
+name = "starcore-sdk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Official Star Citizen Telemetry API 5.0.4 client (GameTelemetryService)"
+
+[dependencies]
+starcore-core.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+async-trait.workspace = true
+tracing.workspace = true
+chrono.workspace = true
+tonic = { version = "=0.11.0", features = ["transport"] }
+prost = "=0.12.6"
+tokio-stream = "=0.1.16"
+indexmap.workspace = true
+futures-util = "0.3"
+
+[build-dependencies]
+tonic-build = { version = "=0.11.0", features = ["prost"] }
+prost-build = "=0.12.6"
+tempfile.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["full", "test-util"] }
+tokio-stream = { version = "=0.1.16", features = ["net"] }

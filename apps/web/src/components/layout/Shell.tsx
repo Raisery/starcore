@@ -35,7 +35,6 @@ const links = [
 export function Shell() {
   const t = useT();
   const bootstrap = useApp((s) => s.bootstrap);
-  const connected = useApp((s) => s.connected);
   const telemetry = useApp((s) => s.telemetry);
   const notices = useApp((s) => s.notices);
   const locale = useApp((s) => s.locale);
@@ -51,7 +50,7 @@ export function Shell() {
 
   return (
     <div className="min-h-screen grid grid-cols-[240px_1fr] bg-[radial-gradient(circle_at_top,_#122038,_#070b12_55%)]">
-      <aside className="border-r border-cyan-400/10 bg-night-950/80 p-4 flex flex-col gap-6">
+      <aside className="border-r border-cyan-400/10 bg-night-950/80 p-4 flex flex-col gap-6 h-screen sticky top-0 overflow-y-auto">
         <div className="flex items-center gap-3">
           <Ship className="text-cyan-300" />
           <div>
@@ -77,9 +76,13 @@ export function Shell() {
           ))}
         </nav>
         <div className="mt-auto space-y-2">
-          <div className="flex gap-2">
-            <Badge tone={connected ? "green" : "red"}>{connected ? t.connected : t.disconnected}</Badge>
+          <div className="flex gap-2 flex-wrap">
+            <Badge tone={telemetry?.meta.connected ? "green" : "red"}>
+              {telemetry?.meta.connected ? t.connected : t.disconnected}
+            </Badge>
             {telemetry?.meta.simulated && <Badge tone="orange">{t.simulated}</Badge>}
+            {telemetry && !telemetry.meta.simulated && <Badge tone="cyan">{t.live}</Badge>}
+            {telemetry?.meta.stale && <Badge tone="red">{t.stale}</Badge>}
           </div>
           <button
             className="flex items-center gap-2 text-xs text-white/50 hover:text-cyan-200"

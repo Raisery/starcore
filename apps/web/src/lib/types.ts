@@ -11,7 +11,7 @@ export interface TelemetrySnapshot {
     adapter_status: string;
   };
   header: { sequence: number; game_time_unix_ms: number };
-  game: { state: string; menu_open: boolean; game_mode: string };
+  game: { state: string; menu_open: boolean; game_mode: string; debug?: unknown };
   vehicle: {
     state: {
       name: string;
@@ -22,7 +22,7 @@ export interface TelemetrySnapshot {
       health: number | null;
       shields: { level: number; faces: number[] } | null;
       flight: {
-        state: { is_landed: boolean; gear: string | null; vtol: string | null };
+        state: { is_landed: boolean; gear: string | null; vtol: string | null; transformation?: string | null };
         settings: { ifcs_coupled: { enabled: boolean; active: boolean } };
         instruments: {
           speed: number;
@@ -47,6 +47,16 @@ export interface TelemetrySnapshot {
       heart_rate: number;
     };
   } | null;
+  weapons?: unknown;
+  events?: unknown;
+  force_feedback?: unknown;
+  turret?: unknown;
+}
+
+export interface TriggerableAction {
+  action_name: string;
+  category: string;
+  holdable: boolean;
 }
 
 export interface FieldDescriptor {

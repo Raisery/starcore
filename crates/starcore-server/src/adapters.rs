@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use starcore_core::actions::{ActionContext, ActionExecutor, ActionOutcome, ActionSpec, ExecSource};
+use starcore_core::telemetry::TelemetryAdapter;
 use starcore_core::error::CoreError;
 use starcore_core::events::{CoreEvent, EventBus, Notice};
 use uuid::Uuid;
@@ -119,19 +120,29 @@ impl ActionExecutor for VoiceStub {
     }
 }
 
-/// Official game actions. Automatic workflows are blocked.
-pub struct GameActionStub;
+/// Official `TriggerGameAction`. Automatic workflows are blocked in the backend.
+pub struct GameActionExecutor {
+    sdk: std::sync::Arc<starcore_sdk::SdkTelemetryAdapter>,
+}
+
+impl GameActionExecutor {
+    pub fn new(sdk: std::sync::Arc<starcore_sdk::SdkTelemetryAdapter>) -> Self {
+        Self { sdk }
+    }
+}
 
 #[cfg(test)]
 mod game_action_tests {
-    use super::GameActionStub;
+    use super::GameActionExecutor;
     use starcore_core::actions::{ActionContext, ActionExecutor, ActionSpec, ExecSource};
     use starcore_core::error::CoreError;
+    use starcore_sdk::SdkTelemetryAdapter;
     use starcore_sim::Simulator;
+    use std::sync::Arc;
 
     #[tokio::test]
     async fn automatic_workflows_cannot_trigger_game_actions() {
-        let stub = GameActionStub;
+        let exec = GameActionExecutor::new(Arc::new(SdkTelemetryAdapter::new()));
         let sim = Simulator::new();
         let ctx = ActionContext {
             workflow_id: "wf".into(),
@@ -146,26 +157,37 @@ mod game_action_tests {
             kind: "sc.trigger_game_action".into(),
             params: serde_json::json!({"name": "v_deploy_landing_system"}),
         };
-        let err = stub.execute(&spec, &ctx).await.unwrap_err();
+        let err = exec.execute(&spec, &ctx).await.unwrap_err();
         assert!(matches!(err, CoreError::PermissionDenied(_)));
     }
 }
 
 #[async_trait]
-impl ActionExecutor for GameActionStub {
+impl ActionExecutor for GameActionExecutor {
     fn action_ids(&self) -> Vec<String> {
         vec!["sc.trigger_game_action".into()]
     }
 
-    async fn execute(&self, _spec: &ActionSpec, ctx: &ActionContext) -> Result<ActionOutcome, CoreError> {
+    async fn execute(&self, spec: &ActionSpec, ctx: &ActionContext) -> Result<ActionOutcome, CoreError> {
         if ctx.source != ExecSource::PlayerIntent {
             return Err(CoreError::PermissionDenied(
                 "automatic workflows cannot trigger in-game actions; player intent is required".into(),
             ));
         }
-        Err(CoreError::NotImplemented(
-            "official GameTelemetryService.TriggerGameAction is not implemented".into(),
-        ))
+        let name = spec
+            .params
+            .get("name")
+            .or_else(|| spec.params.get("action_name"))
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| CoreError::Invalid("TriggerGameAction requires params.name".into()))?;
+        let hold_ms = spec.params.get("hold_ms").and_then(|v| v.as_u64()).map(|n| n as u32);
+        let result = self.sdk.trigger_game_action(name, hold_ms).await?;
+        Ok(ActionOutcome {
+            action_id: spec.id.clone(),
+            ok: result.status == "TRIGGER_GAME_ACTION_STATUS_OK",
+            message: format!("{} {}", result.status, result.message).trim().to_string(),
+            skipped: false,
+        })
     }
 }
 
