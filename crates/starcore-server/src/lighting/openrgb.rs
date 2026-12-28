@@ -399,6 +399,7 @@ fn lerp(a: u8, b: u8, t: f32) -> u8 {
 struct ParsedController {
     typ: i32,
     name: String,
+    vendor: String,
     zones: Vec<ParsedZone>,
     led_count: u16,
 }
@@ -430,10 +431,17 @@ impl ParsedController {
                 led_count: z.leds_count,
             })
             .collect();
+        let virpil = super::virpil::looks_like_openrgb_virpil(&self.name, &self.vendor);
+        let kind = if virpil { "hotas".into() } else { device_kind(self.typ) };
+        let name = if virpil && !self.name.to_ascii_lowercase().contains("virpil") {
+            format!("VIRPIL via OpenRGB · {}", self.name)
+        } else {
+            self.name
+        };
         DiscoveredDevice {
             id: format!("openrgb:{dev_id}"),
-            name: self.name,
-            kind: device_kind(self.typ),
+            name,
+            kind,
             adapter: "openrgb".into(),
             implemented: true,
             connected: true,
@@ -547,9 +555,7 @@ fn parse_controller(data: &[u8], protocol: u32) -> Result<ParsedController, Core
     let _data_size = b.u32()?;
     let typ = b.i32()?;
     let name = b.cstr()?;
-    if protocol >= 1 {
-        let _vendor = b.cstr()?;
-    }
+    let vendor = if protocol >= 1 { b.cstr()? } else { String::new() };
     let _description = b.cstr()?;
     let _version = b.cstr()?;
     let _serial = b.cstr()?;
@@ -576,6 +582,7 @@ fn parse_controller(data: &[u8], protocol: u32) -> Result<ParsedController, Core
     Ok(ParsedController {
         typ,
         name,
+        vendor,
         led_count: num_leds.max(num_colors),
         zones,
     })
@@ -693,6 +700,17 @@ mod tests {
         assert_eq!(parsed.zones.len(), 1);
         assert_eq!(parsed.zones[0].name, "Main");
         assert_eq!(parsed.zones[0].leds_count, 6);
+    }
+
+    #[test]
+    fn maps_vpc_controller_as_virpil_hotas() {
+        let raw = encode_controller_v4("VPC Stick MT-50CM2", 10, "LED", 4);
+        let parsed = parse_controller(&raw, 4).unwrap();
+        let d = parsed.into_device(2);
+        assert_eq!(d.kind, "hotas");
+        assert_eq!(d.adapter, "openrgb");
+        assert_eq!(d.id, "openrgb:2");
+        assert!(d.name.starts_with("VIRPIL via OpenRGB"));
     }
 
     #[test]

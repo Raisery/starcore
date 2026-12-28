@@ -1,4 +1,4 @@
-//! Lighting engine: virtual RGB plus OpenRGB / WLED adapters.
+//! Lighting engine: virtual RGB plus OpenRGB / WLED / VIRPIL HID adapters.
 //!
 //! Priority stack + restore previous + skip identical hardware frames.
 //! The workflow engine only sees [`ActionExecutor`].
@@ -7,6 +7,7 @@ mod backend;
 mod color;
 mod openrgb;
 mod stub;
+mod virpil;
 mod virt;
 mod wled;
 
@@ -25,6 +26,7 @@ use backend::{DeviceHandle, DiscoveredDevice, LightingBackend, RgbFrame};
 use color::{brightness_u8, frame_rgb};
 use openrgb::OpenRgbBackend;
 use stub::StubBackend;
+use virpil::VirpilBackend;
 use virt::VirtualBackend;
 use wled::WledBackend;
 
@@ -110,7 +112,7 @@ impl LightingEngine {
                 Arc::new(VirtualBackend) as Arc<dyn LightingBackend>,
                 Arc::new(OpenRgbBackend::new()),
                 Arc::new(WledBackend::new()),
-                Arc::new(StubBackend::virpil()),
+                Arc::new(VirpilBackend::new()),
                 Arc::new(StubBackend::windows_dynamic_lighting()),
             ],
         )
@@ -451,6 +453,7 @@ fn adapter_order(adapter: &str) -> u8 {
         "virtual" => 0,
         "openrgb" => 1,
         "wled" => 2,
+        "virpil" => 3,
         _ => 9,
     }
 }
@@ -650,13 +653,14 @@ mod tests {
     async fn harness() -> (LightingEngine, Arc<FakeBackend>, Arc<FakeBackend>) {
         let openrgb = FakeBackend::openrgb_like();
         let wled = FakeBackend::wled_like();
+        let virpil = super::virpil::VirpilBackend::with_hid(super::virpil::FakeVirpilHid::alpha_stick());
         let engine = LightingEngine::with_backends(
             EventBus::new(),
             vec![
                 Arc::new(VirtualBackend) as Arc<dyn LightingBackend>,
                 openrgb.clone(),
                 wled.clone(),
-                Arc::new(StubBackend::virpil()),
+                Arc::new(virpil) as Arc<dyn LightingBackend>,
                 Arc::new(StubBackend::windows_dynamic_lighting()),
             ],
         );
@@ -685,10 +689,11 @@ mod tests {
         assert!(ids.contains(&"keyboard"));
         assert!(ids.contains(&"openrgb:0"));
         assert!(ids.contains(&"wled:127.0.0.1:80"));
-        assert!(ids.contains(&"virpil"));
+        assert!(ids.contains(&"virpil:3344:412f"));
         assert!(ids.contains(&"windows-dynamic-lighting"));
-        let virpil = snap.devices.iter().find(|d| d.id == "virpil").unwrap();
-        assert!(!virpil.implemented);
+        let virpil = snap.devices.iter().find(|d| d.id == "virpil:3344:412f").unwrap();
+        assert!(virpil.implemented);
+        assert_eq!(virpil.kind, "hotas");
         let wdl = snap
             .devices
             .iter()
@@ -751,11 +756,37 @@ mod tests {
     #[tokio::test]
     async fn stub_devices_do_not_send() {
         let (engine, openrgb, wled) = harness().await;
-        let out = engine.apply("virpil", None, lease("wf", 1, "#ff0000")).await.unwrap();
+        let out = engine
+            .apply("windows-dynamic-lighting", None, lease("wf", 1, "#ff0000"))
+            .await
+            .unwrap();
         assert!(out.skipped);
         assert!(!out.ok);
         assert!(openrgb.sent.lock().unwrap().is_empty());
         assert!(wled.sent.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn virpil_alpha_is_implemented_and_sends() {
+        let hid = super::virpil::FakeVirpilHid::alpha_stick();
+        let engine = LightingEngine::with_backends(
+            EventBus::new(),
+            vec![
+                Arc::new(VirtualBackend) as Arc<dyn LightingBackend>,
+                Arc::new(super::virpil::VirpilBackend::with_hid(hid.clone())) as Arc<dyn LightingBackend>,
+            ],
+        );
+        engine.discover().await;
+        let out = engine
+            .apply("virpil:3344:412f", Some("grip"), lease("wf", 40, "#ff0000"))
+            .await
+            .unwrap();
+        assert!(out.ok);
+        assert!(!out.skipped);
+        let sent = hid.sent.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].1[1], 0x65);
+        assert_eq!(sent[0].1[2], 0x01);
     }
 
     #[tokio::test]

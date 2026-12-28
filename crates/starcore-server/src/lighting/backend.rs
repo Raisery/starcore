@@ -122,8 +122,26 @@ pub enum DeviceHandle {
         endpoint: String,
         segments: Vec<u8>,
     },
+    Virpil {
+        #[allow(dead_code)]
+        vid: u16,
+        #[allow(dead_code)]
+        pid: u16,
+        #[allow(dead_code)]
+        serial: Option<String>,
+        paths: Vec<String>,
+        profile: VirpilProfile,
+    },
     #[default]
     Stub,
+}
+
+/// USB LED map family. Alpha vs Alpha Prime use different board bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VirpilProfile {
+    ConstellationAlpha,
+    ConstellationAlphaPrime,
+    GenericVpc,
 }
 
 #[derive(Debug, Clone)]

@@ -48,7 +48,7 @@ pub fn builtin_modules() -> Vec<StaticModule> {
             id: "lighting".into(),
             kind: ModuleKind::Lighting,
             name: "Lighting".into(),
-            description: "Virtual RGB plus OpenRGB SDK and WLED HTTP adapters. Priority restore, no duplicate frames."
+            description: "Virtual RGB plus OpenRGB SDK, WLED HTTP, and VIRPIL HID (VPC LED protocol). Priority restore, no duplicate frames."
                 .into(),
             enabled: true,
             status: ModuleStatus::Running,
@@ -57,7 +57,7 @@ pub fn builtin_modules() -> Vec<StaticModule> {
                 cap("rgb.virtual", "adapter", true),
                 cap("rgb.openrgb", "adapter", true),
                 cap("rgb.wled", "adapter", true),
-                cap("rgb.virpil", "adapter", false),
+                cap("rgb.virpil", "adapter", true),
                 cap("rgb.windows_dynamic_lighting", "adapter", false),
             ],
         }),

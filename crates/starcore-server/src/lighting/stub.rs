@@ -13,16 +13,6 @@ pub struct StubBackend {
 }
 
 impl StubBackend {
-    pub fn virpil() -> Self {
-        Self {
-            adapter: "virpil",
-            id: "virpil",
-            name: "VIRPIL (Constellation Alpha Prime)",
-            kind: "hotas",
-            reason: "VIRPIL vendor SDK adapter is not implemented",
-        }
-    }
-
     pub fn windows_dynamic_lighting() -> Self {
         Self {
             adapter: "windows_dynamic_lighting",

@@ -129,7 +129,7 @@ Telemetry field paths follow **Star Citizen SDK 5.0.0 / Telemetry API 5.0.4** (`
 - Telemetry simulator and official SDK client (same `TelemetryAdapter` trait)
 - Workflow engine: nested AND/OR/NOT, comparators, hysteresis, cooldown, OnEnter / OnExit / WhileTrue / OnEvent / Once / Manual, loop guard, interpolation `{{field.path}}`
 - Workflow Studio: create, edit, enable, duplicate, delete, import/export, test
-- Lighting: virtual RGB (simulator) + OpenRGB SDK + WLED HTTP/JSON, device/zone discovery, priority stack, restore previous effect, skip identical RGB frames
+- Lighting: virtual RGB (simulator) + OpenRGB SDK + WLED HTTP/JSON + VIRPIL HID (VPC LED protocol), device/zone discovery, priority stack, restore previous effect, skip identical RGB frames
 - Audio (browser Web Audio) + in-app notifications
 - Customizable dashboard (`/dashboard`) over the local HTTP + WebSocket server
 - SQLite persistence (workflows, settings, dashboard, execution log)
@@ -142,7 +142,7 @@ Telemetry field paths follow **Star Citizen SDK 5.0.0 / Telemetry API 5.0.4** (`
 - `GameDebugInfo.vram` / `network` / `server` (optional debug subgroups)
 - Voice Assistant (JARVIS)
 - Input Studio hardware (HOTAS / keyboard capture)
-- VIRPIL vendor lighting, Windows Dynamic Lighting
+- Windows Dynamic Lighting
 - OpenRGB/WLED stay disconnected until you point them at StarCore (see below)
 - Remote device pairing / LAN auth
 - Linux Tauri builds need `webkit2gtk-4.1` (not available in this cloud image)
@@ -167,6 +167,23 @@ If OpenRGB is not running, the adapter stays implemented but disconnected — vi
 3. **Save & discover**. Each box becomes `wled:{host:port}` with segments as zones. StarCore `POST`s `/json/state` (solid / blink / breathe).
 
 Stored in SQLite settings as `openRgbHost` and `wledHosts` (not in `.env`). No password field for these adapters.
+
+### VIRPIL (Constellation Alpha)
+
+There is **no public VIRPIL LED SDK**. StarCore talks USB HID Feature reports (VID `0x3344`, 38-byte packet, firmware **20210102** protocol documented by the VPC LED tool / [Virpil-Communicator](https://github.com/charliefoxtwo/Virpil-Communicator)). It does **not** launch `VPC_LED_Control.exe`. The live HID scan is **Windows-only** (`hidapi` `windows-native`); Linux CI packs reports but does not open USB (no libudev).
+
+**Install**
+
+1. [VPC Software Suite](https://virpil.com/) so Windows loads the stick (drivers / firmware). Product IDs are user-flashable; StarCore enumerates by VID, not a hard-coded PID.
+2. Plug the Constellation **Alpha** (user: ALPHA; Alpha Prime uses extra-board `0x68` if the USB name contains “Prime”).
+3. Close **VPC_LED_Control** / VPC Configuration if they keep an exclusive HID handle.
+4. OpenRGB: keep it for the **keyboard**. Stock OpenRGB has **no VIRPIL plugin** — do not expect one. If a future plugin exposes a VPC controller, Lighting Studio labels it `VIRPIL via OpenRGB · …` (`openrgb:{n}`, still the OpenRGB adapter). Logitech G502 is out of scope.
+
+**Test**
+
+1. `cargo test -p starcore-server` — packet packing, Alpha/Prime classification, fake HID (no stick required).
+2. With the stick: Lighting Studio → **Save & discover**. A connected device `virpil:3344:{pid}` should appear. Preview zone **Grip LED 1**. Workflow `rgb.set` uses that `deviceId` (`zone`: `grip` / `add-board` / `extra-board`).
+3. **Not verified without a stick:** which physical LED is which index, firmware other than 20210102, AUX daisy-chain slave-board maps.
 
 ## Tests
 
