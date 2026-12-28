@@ -15,6 +15,7 @@ use starcore_engine::Workflow;
 use uuid::Uuid;
 
 use crate::app::AppState;
+use starcore_core::actions::ActionExecutor;
 use crate::lighting::{AppliedEffect, EffectKind};
 use crate::persist::new_id;
 use crate::seed::critical_fuel_warning;
@@ -93,20 +94,85 @@ pub async fn set_adapter(
     State(state): State<Arc<AppState>>,
     Json(body): Json<AdapterBody>,
 ) -> ApiResult<Json<Value>> {
-    match body.kind.as_str() {
-        "simulator" => {
-            *state.active_source.write().await = TelemetrySource::Simulator;
-            state.sim.connect().await?;
-            let snap = state.sim.snapshot();
-            state.bus.publish(CoreEvent::Telemetry { snapshot: snap.clone() });
-            Ok(Json(json!({ "ok": true, "source": "simulator", "snapshot": snap })))
-        }
-        "official_sdk" => {
-            let err = state.sdk.connect().await.unwrap_err();
-            Err(err.into())
-        }
-        other => Err(CoreError::Invalid(format!("unknown adapter {other}")).into()),
+    let source = match body.kind.as_str() {
+        "simulator" => TelemetrySource::Simulator,
+        "official_sdk" => TelemetrySource::OfficialSdk,
+        other => return Err(CoreError::Invalid(format!("unknown adapter {other}")).into()),
+    };
+    persist_adapter_kind(&state, body.kind.as_str())?;
+    let snap = state.switch_source(source).await?;
+    Ok(Json(json!({
+        "ok": true,
+        "source": body.kind,
+        "snapshot": snap
+    })))
+}
+
+fn persist_adapter_kind(state: &AppState, kind: &str) -> Result<(), CoreError> {
+    let raw = state.store.get_kv("settings")?;
+    let mut v: Value = match raw {
+        Some(s) => serde_json::from_str(&s).unwrap_or_else(|_| crate::seed::default_settings()),
+        None => crate::seed::default_settings(),
+    };
+    if let Some(obj) = v.as_object_mut() {
+        obj.insert("adapter".into(), json!(kind));
     }
+    state.store.set_kv("settings", &v.to_string())?;
+    Ok(())
+}
+
+pub async fn list_actions(State(state): State<Arc<AppState>>) -> ApiResult<Json<Value>> {
+    if *state.active_source.read().await != TelemetrySource::OfficialSdk {
+        return Ok(Json(json!({
+            "actions": [],
+            "note": "ListTriggerableActions is only available while the official SDK is connected"
+        })));
+    }
+    match state.sdk.list_triggerable_actions().await {
+        Ok(actions) => Ok(Json(json!({ "actions": actions }))),
+        Err(e) => Ok(Json(json!({
+            "actions": [],
+            "note": e.to_string()
+        }))),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct TriggerActionBody {
+    pub action_name: Option<String>,
+    pub name: Option<String>,
+    pub hold_ms: Option<u32>,
+}
+
+pub async fn trigger_action(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<TriggerActionBody>,
+) -> ApiResult<Json<Value>> {
+    // HTTP button / Explorer = explicit player intent. Automatic workflows never hit this route.
+    if *state.active_source.read().await != TelemetrySource::OfficialSdk {
+        return Err(CoreError::Message("official SDK is not the active adapter".into()).into());
+    }
+    let name = body
+        .action_name
+        .or(body.name)
+        .ok_or_else(|| CoreError::Invalid("action_name required".into()))?;
+    let snap = state.snapshot().await;
+    let spec = starcore_core::actions::ActionSpec {
+        id: "player-trigger".into(),
+        kind: "sc.trigger_game_action".into(),
+        params: json!({ "name": name, "hold_ms": body.hold_ms }),
+    };
+    let ctx = starcore_core::actions::ActionContext {
+        workflow_id: String::new(),
+        workflow_name: "player intent".into(),
+        priority: 0,
+        snapshot: snap,
+        source: ExecSource::PlayerIntent,
+        interpolated_params: spec.params.clone(),
+    };
+    let exec = crate::adapters::GameActionExecutor::new(state.sdk.clone());
+    let out = exec.execute(&spec, &ctx).await?;
+    Ok(Json(json!({ "outcome": out })))
 }
 
 pub async fn list_workflows(State(state): State<Arc<AppState>>) -> impl IntoResponse {
@@ -325,6 +391,21 @@ pub async fn put_settings(
 ) -> ApiResult<Json<Value>> {
     // pword is stored as-is (Game Telemetry Passphrase). Never logged.
     state.store.set_kv("settings", &body.to_string())?;
+    if let Some(kind) = body.get("adapter").and_then(|v| v.as_str()) {
+        let source = match kind {
+            "simulator" => TelemetrySource::Simulator,
+            "official_sdk" => TelemetrySource::OfficialSdk,
+            _ => return Ok(Json(body)),
+        };
+        if *state.active_source.read().await != source {
+            state.switch_source(source).await?;
+        } else if source == TelemetrySource::OfficialSdk {
+            // Apply a new host/pword to the single live connection.
+            let (host, pword) = state.settings_endpoint();
+            state.sdk.configure(starcore_sdk::SdkConnectOpts { host, pword });
+            state.sdk.connect().await?;
+        }
+    }
     Ok(Json(body))
 }
 

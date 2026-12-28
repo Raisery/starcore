@@ -9,6 +9,7 @@ description = "StarCore local HTTP + WebSocket server, persistence, and virtual 
 starcore-core.workspace = true
 starcore-engine.workspace = true
 starcore-sim.workspace = true
+starcore-sdk = { path = "../starcore-sdk" }
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true

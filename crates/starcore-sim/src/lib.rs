@@ -7,10 +7,10 @@ use chrono::Utc;
 use serde_json::Value;
 use starcore_core::error::CoreError;
 use starcore_core::telemetry::{
-    ActorFrame, ActorVitals, Availability, FrameHeader, GameFrame, Gauge, TelemetryAdapter,
-    TelemetryMeta, TelemetryPatch, TelemetrySnapshot, TelemetrySource, VehicleFlight,
-    VehicleFlightInstruments, VehicleFlightSettings, VehicleFlightState, VehicleFrame,
-    VehicleShields, VehicleState, is_known_sim_path,
+    ActorFrame, ActorVitals, FrameHeader, GameFrame, Gauge, TelemetryAdapter, TelemetryMeta,
+    TelemetryPatch, TelemetrySnapshot, TelemetrySource, VehicleFlight, VehicleFlightInstruments,
+    VehicleFlightState, VehicleFrame, VehicleShields, VehicleState, default_flight_settings,
+    is_known_sim_path,
 };
 
 #[derive(Clone)]
@@ -103,6 +103,7 @@ pub fn default_snapshot() -> TelemetrySnapshot {
             state: "GAME_STATE_IN_GAME".into(),
             menu_open: false,
             game_mode: "SC_Default".into(),
+            debug: None,
         },
         // Identity strings are the official SDK documentation examples.
         vehicle: Some(VehicleFrame {
@@ -117,22 +118,21 @@ pub fn default_snapshot() -> TelemetrySnapshot {
                     level: 1.0,
                     faces: vec![1.0, 1.0, 1.0, 1.0],
                 }),
+                annunciators: None,
                 flight: Some(VehicleFlight {
                     state: VehicleFlightState {
                         is_landed: false,
                         gear: Some("VEHICLE_COMPONENT_DEPLOYMENT_STATE_RETRACTED".into()),
                         vtol: Some("VEHICLE_COMPONENT_DEPLOYMENT_STATE_RETRACTED".into()),
+                        transformation: None,
                     },
-                    settings: VehicleFlightSettings {
-                        ifcs_coupled: Availability {
-                            enabled: true,
-                            active: true,
-                        },
-                    },
+                    settings: default_flight_settings(),
                     instruments: VehicleFlightInstruments {
                         speed: 85.0,
                         hydrogen_fuel: 0.72,
                         quantum_fuel: Some(0.64),
+                        g_meter: None,
+                        boost: None,
                         altitude: Some(850.0),
                         radar_altitude: 820.0,
                         vertical_speed_indicator: 0.0,
@@ -140,6 +140,10 @@ pub fn default_snapshot() -> TelemetrySnapshot {
                         heading: 42.0,
                     },
                 }),
+                doors: None,
+                power: None,
+                master_mode: None,
+                quantum_travel: None,
             },
         }),
         actor: Some(ActorFrame {
@@ -150,8 +154,17 @@ pub fn default_snapshot() -> TelemetrySnapshot {
                 thirst: Gauge { current: 80.0, max: 100.0 },
                 body_temperature: Gauge { current: 37.0, max: 42.0 },
                 heart_rate: 72.0,
+                gravity: 1.0,
+                pressure: 1.0,
+                intoxication_level: 0,
             },
+            state: None,
+            environment: None,
         }),
+        weapons: None,
+        events: None,
+        force_feedback: None,
+        turret: None,
     }
 }
 
@@ -358,44 +371,3 @@ fn json_string(v: &Value) -> Result<String, CoreError> {
     }
 }
 
-/// Official SDK adapter — not implemented. Visible stub.
-pub struct OfficialSdkAdapter;
-
-#[async_trait]
-impl TelemetryAdapter for OfficialSdkAdapter {
-    fn source(&self) -> TelemetrySource {
-        TelemetrySource::OfficialSdk
-    }
-
-    fn status(&self) -> String {
-        "not implemented: official Star Citizen SDK adapter".into()
-    }
-
-    async fn connect(&self) -> Result<(), CoreError> {
-        Err(CoreError::NotImplemented(
-            "official Star Citizen SDK adapter is not implemented. Enable the simulator, or wait for a future release that talks to localhost:2942 GameTelemetryService.".into(),
-        ))
-    }
-
-    async fn disconnect(&self) -> Result<(), CoreError> {
-        Ok(())
-    }
-
-    fn snapshot(&self) -> TelemetrySnapshot {
-        let mut snap = default_snapshot();
-        snap.meta.source = TelemetrySource::OfficialSdk;
-        snap.meta.connected = false;
-        snap.meta.simulated = false;
-        snap.meta.stale = true;
-        snap.meta.adapter_status = "not implemented".into();
-        snap.vehicle = None;
-        snap.actor = None;
-        snap
-    }
-
-    async fn apply_sim_patch(&self, _patch: TelemetryPatch) -> Result<TelemetrySnapshot, CoreError> {
-        Err(CoreError::NotImplemented(
-            "cannot patch live game telemetry; switch to the simulator".into(),
-        ))
-    }
-}

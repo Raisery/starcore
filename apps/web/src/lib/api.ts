@@ -30,6 +30,12 @@ export const api = {
     req("/api/telemetry/sim", { method: "PATCH", body: JSON.stringify({ fields }) }),
   setAdapter: (kind: string) =>
     req("/api/telemetry/adapter", { method: "POST", body: JSON.stringify({ kind }) }),
+  actions: () => req<{ actions: { action_name: string; category: string; holdable: boolean }[]; note?: string }>("/api/telemetry/actions"),
+  triggerAction: (action_name: string, hold_ms?: number) =>
+    req("/api/telemetry/actions", {
+      method: "POST",
+      body: JSON.stringify({ action_name, hold_ms }),
+    }),
   workflows: () => req<Workflow[]>("/api/workflows"),
   saveWorkflow: (wf: Workflow) =>
     req<Workflow>("/api/workflows", { method: "PUT", body: JSON.stringify(wf) }),

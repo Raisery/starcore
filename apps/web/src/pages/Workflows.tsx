@@ -463,7 +463,11 @@ function ActionList({
               ].map((k) => (
                 <option key={k} value={k}>
                   {k}
-                  {k === "voice.speak" || k === "sc.trigger_game_action" ? " (stub/blocked)" : ""}
+                  {k === "voice.speak"
+                    ? " (stub)"
+                    : k === "sc.trigger_game_action"
+                      ? " (player intent only)"
+                      : ""}
                 </option>
               ))}
             </select>

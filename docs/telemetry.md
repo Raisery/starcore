@@ -1,36 +1,33 @@
 # Telemetry field paths (official)
 
-StarCore does **not** invent Star Citizen SDK fields. Simulator-writable values use the protobuf paths of [Telemetry API 5.0.4](https://developers.robertsspaceindustries.com/sc/sdk/5.0.0/api/) (`sc.game.telemetry.v1`), starting at `TelemetryStreamResponse`.
+StarCore does **not** invent Star Citizen SDK fields. Simulator-writable values and live SDK mapping use the protobuf paths of [Telemetry API 5.0.4](https://developers.robertsspaceindustries.com/sc/sdk/5.0.0/api/) (`sc.game.telemetry.v1`), starting at `TelemetryStreamResponse`.
 
-The official adapter is **not implemented**. Connection target when it exists: `127.0.0.1:2942` (`GameTelemetryService`). Auth: gRPC metadata `authorization: Bearer <passphrase>` stored here as `pword`.
+Official adapter: `GameTelemetryService` on `127.0.0.1:2942` (plaintext gRPC). Auth: gRPC metadata `authorization: Bearer <passphrase>` stored here as `pword`.
 
-## Simulator subset
+There is no separate “Game Face” API in the 5.0.4 docs; Game Telemetry is enabled in Options → Comms, FOIP, VR & Head Tracking.
 
-| Path | Meaning |
-| --- | --- |
-| `header.sequence` | Frame sequence (read-only in sim ticks) |
-| `header.game_time_unix_ms` | Unix ms |
-| `game.state` | `GAME_STATE_*` enum name |
-| `game.menu_open` | Pause menu |
-| `game.game_mode` | e.g. `SC_Default` |
-| `vehicle.state.name` | Display name (docs example: RSI Aurora Mk I MR) |
-| `vehicle.state.class_name` | e.g. `RSI_Aurora_MR` |
-| `vehicle.state.manufacturer` | e.g. Roberts Space Industries |
-| `vehicle.state.type` | `VEHICLE_TYPE_*` |
-| `vehicle.state.health` | 0.0–1.0 |
-| `vehicle.state.shields.level` | 0.0–1.0 |
-| `vehicle.state.shields.faces.*` | Front, Back, Left, Right |
-| `vehicle.state.flight.state.is_landed` | bool |
-| `vehicle.state.flight.state.gear` | `VEHICLE_COMPONENT_DEPLOYMENT_STATE_*` |
-| `vehicle.state.flight.settings.ifcs_coupled.active` | Coupled vs decoupled |
-| `vehicle.state.flight.instruments.hydrogen_fuel` | 0.0–1.0 |
-| `vehicle.state.flight.instruments.quantum_fuel` | 0.0–1.0 |
-| `vehicle.state.flight.instruments.altitude` | metres ASL (optional in the live API) |
-| `vehicle.state.flight.instruments.speed` | m/s |
-| `vehicle.state.flight.instruments.radar_altitude` | metres |
-| `actor.vitals.oxygen.current` / `.max` | Gauge |
-| `actor.vitals.health.*` | Gauge |
+## Documented RPCs used
 
-Groups present on the live API but **not populated by the simulator** (weapons, turret, events, force_feedback, remaining IFCS settings) are omitted rather than invented.
+| RPC | Kind | StarCore use |
+| --- | --- | --- |
+| `TelemetryStream` | server streaming | Live frames (~20 Hz default). Sequence not increasing ⇒ stale. |
+| `ListTriggerableActions` | unary | Explorer action list (`action_name`, `category`, `holdable`). |
+| `TriggerGameAction` | unary | `action_name` + optional `hold_ms`. **Player intent only** (backend `ExecSource::PlayerIntent`). Automatic workflows are `PermissionDenied`. |
+
+Request messages `TelemetryStreamRequest` and `ListTriggerableActionsRequest` have no fields.
+
+## Mapped frame groups
+
+Present when the official docs say they are filled (vehicle while seated, actor while a local player exists, weapons while weapon controls are available, etc.). Missing optional groups are **unavailable**, not invented.
+
+Simulator still writes only the original documented subset (fuel, speed, altitude, shields, gear, IFCS coupled, vitals, …). Extra IFCS / weapons / turret / quantum / actor.state fields are live-only.
+
+`force_feedback` is mapped when present (`gunfire`, `stick_shaker`, `angular`, `linear`). Official docs: this group is **not filled yet** by the game.
+
+Vehicle `annunciators` and `weapons.settings` are mapped from the proto. They are **not** listed as first-class Telemetry Explorer rows.
+
+Not mapped (documented optional subgroups, left unimplemented in the snapshot): `GameDebugInfo.vram`, `GameDebugInfo.network`, `GameDebugInfo.server`.
+
+Tracked contract: `details` is sent once per revision; StarCore latches the last details until the revision changes (documented API behaviour).
 
 Template example in actions: `Hydrogen {{vehicle.state.flight.instruments.hydrogen_fuel}}`.
