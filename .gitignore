@@ -10,6 +10,8 @@
 .idea
 .vscode
 apps/desktop/src-tauri/target
+apps/desktop/src-tauri/gen
+apps/desktop/node_modules
 # Never commit secrets
 .env
 .env.*

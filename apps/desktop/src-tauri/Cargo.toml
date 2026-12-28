@@ -1,0 +1,45 @@
+[package]
+name = "starcore-desktop"
+version = "0.1.0"
+description = "StarCore Tauri 2 desktop shell (embeds the React UI, runs the Rust core in-process)"
+authors = ["StarCore contributors"]
+license = "MIT"
+edition = "2021"
+rust-version = "1.83"
+
+[lib]
+name = "starcore_desktop_lib"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[[bin]]
+name = "starcore-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+# Exact 2.11.6 / 2.6.3 graph: later tauri-* crates on crates.io require rustc 1.90+.
+tauri-build = { version = "=2.6.3", features = [] }
+tauri-codegen = "=2.6.3"
+tauri-utils = "=2.9.3"
+
+[dependencies]
+starcore-server = { path = "../../../crates/starcore-server" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "=1.41.1", features = ["sync", "time", "rt"] }
+url = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3.19", features = ["env-filter"] }
+tauri = { version = "=2.11.6", features = ["tray-icon"] }
+tauri-macros = "=2.6.3"
+tauri-utils = "=2.9.3"
+tauri-runtime = "=2.11.3"
+tauri-runtime-wry = "=2.11.4"
+wry = "=0.56.1"
+tao = "=0.36.0"
+# 0.8.2+ / unicode-segmentation 1.14 use edition2024 (unreadable by rustc 1.83).
+dlopen2 = "=0.8.1"
+unicode-segmentation = "=1.12.0"
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]

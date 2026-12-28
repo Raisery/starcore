@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { api } from "@/lib/api";
 import { playWarning } from "@/lib/audio";
+import { wsUrl } from "@/lib/core";
 import type {
   Dashboard,
   FieldDescriptor,
@@ -34,6 +35,7 @@ interface AppState {
 }
 
 let ws: WebSocket | null = null;
+let bootTimer: ReturnType<typeof setTimeout> | null = null;
 
 export const useApp = create<AppState>((set, get) => ({
   locale: (localStorage.getItem("starcore.locale") as Locale) || "en",
@@ -62,6 +64,10 @@ export const useApp = create<AppState>((set, get) => ({
         api.log(),
         api.dashboard("main"),
       ]);
+      if (bootTimer) {
+        clearTimeout(bootTimer);
+        bootTimer = null;
+      }
       set({
         telemetry,
         catalog,
@@ -75,12 +81,15 @@ export const useApp = create<AppState>((set, get) => ({
       get().connectWs();
     } catch (e) {
       set({ error: e instanceof Error ? e.message : "Failed to reach StarCore core" });
+      if (bootTimer) clearTimeout(bootTimer);
+      bootTimer = setTimeout(() => {
+        void get().bootstrap();
+      }, 1500);
     }
   },
   connectWs: () => {
     if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
-    const proto = location.protocol === "https:" ? "wss" : "ws";
-    ws = new WebSocket(`${proto}://${location.host}/ws`);
+    ws = new WebSocket(wsUrl());
     ws.onopen = () => set({ connected: true });
     ws.onclose = () => {
       set({ connected: false });

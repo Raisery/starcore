@@ -169,4 +169,12 @@ mod tests {
         }
         panic!("timed out waiting for sequence {seq}: {:?}", sdk.snapshot().meta);
     }
+
+    #[test]
+    fn localhost_sdk_host_uses_ipv4_loopback() {
+        assert_eq!(adapter::canonicalize_sdk_host("localhost:2942"), "127.0.0.1:2942");
+        assert_eq!(adapter::canonicalize_sdk_host("http://localhost:2942"), "127.0.0.1:2942");
+        assert_eq!(adapter::canonicalize_sdk_host("127.0.0.1:2942"), "127.0.0.1:2942");
+        assert_eq!(adapter::canonicalize_sdk_host("[::1]:2942"), "127.0.0.1:2942");
+    }
 }

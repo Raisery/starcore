@@ -10,13 +10,13 @@ This MVP is a **real interactive app**: a Rust event core (`Tokio` + `Axum` + `S
 | --- | --- |
 | Rust core, workflow engine, simulator, SQLite, HTTP + WebSocket | **Implemented** |
 | React UI (Vite, Tailwind, shadcn-style components, Zustand, FR/EN) | **Implemented** |
-| Tauri 2 desktop wrapper | **Scaffold only** — this Linux image has no `webkit2gtk-4.1`, so Tauri cannot be compiled here. Run the web UI against the core instead. |
+| Tauri 2 desktop wrapper | **Wired** — in-process core, tray, embedded React UI. Compile on Windows (WebView2). This Linux image has no `webkit2gtk-4.1`, so the Tauri crate is not built here. |
 
 ## Requirements
 
-- Rust 1.83+ (Cargo). On Windows, the **MSVC** toolchain (`rustup default stable-msvc`).
+- Rust **1.83+** (Cargo) for the core. The Tauri desktop crate needs **current stable** (edition 2024 in some transitive crates; 1.85+). On Windows, the **MSVC** toolchain (`rustup default stable-msvc`).
 - Node 22+ and [pnpm](https://pnpm.io)
-- A browser (Chrome, Firefox, or Edge)
+- A browser (Chrome, Firefox, or Edge) **or** the Tauri desktop app (Windows: WebView2)
 
 **No system `protoc` (protobuf compiler).** The official Telemetry API 5.0.4 `.proto` files live in `crates/starcore-sdk/proto`; StarCore vendors the generated Rust in `crates/starcore-sdk/src/generated`. `cargo run -p starcore-server` compiles that code as-is.
 
@@ -35,6 +35,23 @@ pnpm --filter @starcore/web dev
 ```
 
 Open [http://127.0.0.1:5173](http://127.0.0.1:5173). Vite proxies `/api` and `/ws` to the core on `127.0.0.1:8787`.
+
+### Desktop app (Windows, recommended)
+
+Normal use does **not** need a separate `cargo run` of the server. The Tauri process starts the core in-process and keeps it alive in the tray when you close the window.
+
+```powershell
+pnpm install
+pnpm desktop
+```
+
+Release installer:
+
+```powershell
+pnpm desktop:build
+```
+
+Requires the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (included on Windows 11). **No system `protoc`.** See [apps/desktop/README.md](apps/desktop/README.md).
 
 Optional: build the UI and let the core serve it:
 
@@ -56,7 +73,7 @@ Do not put secrets in `.env` files for this project. The Game Telemetry passphra
 
 ### Windows
 
-Same commands in PowerShell or `cmd`. You do **not** need to install the protobuf compiler, set `PROTOC`, or use MSYS/Cygwin for the core.
+Same commands in PowerShell or `cmd`. You do **not** need to install the protobuf compiler, set `PROTOC`, or use MSYS/Cygwin for the core. The desktop app uses **WebView2** (not WebKit).
 
 ```powershell
 git clone https://github.com/Raisery/starcore.git
@@ -122,7 +139,7 @@ Telemetry field paths follow **Star Citizen SDK 5.0.0 / Telemetry API 5.0.4** (`
 - Input Studio hardware (HOTAS / keyboard capture)
 - OpenRGB, WLED, VIRPIL vendor lighting
 - Remote device pairing / LAN auth
-- Tauri 2 packaging (see `apps/desktop`)
+- Linux Tauri builds need `webkit2gtk-4.1` (not available in this cloud image)
 
 ## Tests
 

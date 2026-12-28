@@ -6,6 +6,8 @@
     "dev": "pnpm --filter @starcore/web dev",
     "build": "pnpm --filter @starcore/web build",
     "core": "cargo run -p starcore-server",
+    "desktop": "pnpm --filter @starcore/desktop dev",
+    "desktop:build": "pnpm --filter @starcore/desktop build",
     "test": "cargo test --workspace"
   }
 }
