@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { api } from "@/lib/api";
 import { playWarning } from "@/lib/audio";
+import { wsUrl } from "@/lib/core";
 import type {
   Dashboard,
   FieldDescriptor,
@@ -79,8 +80,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
   connectWs: () => {
     if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
-    const proto = location.protocol === "https:" ? "wss" : "ws";
-    ws = new WebSocket(`${proto}://${location.host}/ws`);
+    ws = new WebSocket(wsUrl());
     ws.onopen = () => set({ connected: true });
     ws.onclose = () => {
       set({ connected: false });

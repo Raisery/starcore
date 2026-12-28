@@ -1,7 +1,8 @@
+import { apiUrl } from "./core";
 import type { Dashboard, Workflow } from "./types";
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
+  const res = await fetch(apiUrl(path), {
     ...init,
     headers: {
       "Content-Type": "application/json",

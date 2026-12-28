@@ -7,6 +7,8 @@ members = [
     "crates/starcore-sdk",
     "crates/starcore-server",
 ]
+# Tauri needs webkit2gtk-4.1 on Linux. Keep it out of `cargo test --workspace`.
+exclude = ["apps/desktop/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -27,7 +29,7 @@ async-trait = "0.1"
 uuid = { version = "=1.11.0", features = ["v4", "serde"] }
 tracing = "0.1"
 chrono = { version = "0.4.38", features = ["serde"] }
-hyper-util = "=0.1.10"
+hyper-util = "=0.1.20"
 tokio-util = "=0.7.12"
 # rustc 1.83 cannot parse edition2024 crates pulled by latest indexmap/hashbrown
 indexmap = "=2.7.1"
