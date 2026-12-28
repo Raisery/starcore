@@ -130,13 +130,15 @@ pub enum DeviceHandle {
         #[allow(dead_code)]
         serial: Option<String>,
         paths: Vec<String>,
+        #[allow(dead_code)]
         profile: VirpilProfile,
     },
     #[default]
     Stub,
 }
 
-/// USB LED map family. Alpha vs Alpha Prime use different board bytes.
+/// USB naming family. LED packing is the captured Alpha Prime slave-board
+/// protocol (`0x67` / VPC cmd 103) for every VPC stick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VirpilProfile {
     ConstellationAlpha,

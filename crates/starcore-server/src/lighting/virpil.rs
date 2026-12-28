@@ -1,17 +1,18 @@
 //! VIRPIL / VPC LED adapter (HID Feature reports).
 //!
-//! There is **no public VIRPIL LED SDK**. StarCore speaks the same 38-byte HID
-//! Feature protocol documented by the VPC LED tool / community (firmware
-//! **20210102**): [`Virpil-Communicator`](https://github.com/charliefoxtwo/Virpil-Communicator)
-//! and charliefoxtwo's gist. `VPC_LED_Control.exe` (VPC Software Suite) uses
-//! that protocol; StarCore does **not** shell out to it.
+//! There is **no public VIRPIL LED SDK**. StarCore matches the user's working
+//! Gremlin scripts (`vpc_led_native.py`): USB SET_REPORT Feature, report ID 2,
+//! interface **MI_01** (not joystick MI_00), 38-byte payload captured from
+//! `VPC_LED_Control.exe 3344 83E8 103 FF 00 00`.
 //!
-//! USB VID `0x3344` (Leaguer / VIRPIL). Product IDs are user-flashable, so we
-//! enumerate by VID, not a hard-coded PID list.
+//! Packet (Wireshark / Alpha Prime WarBRD-D):
+//! `[0]=0x02` report id, `[1]=0x67` (103 decimal, slave board), `[2]=0x00`,
+//! bytes **5..=36** same color byte for all-grip, `[37]=0xF0`.
+//! Per-LED: same header, color at byte `4+n` (LED 1 → 5).
+//! Color: `0x80 | R | (G<<2) | (B<<4)` with 4 steps (00/40/80/FF → 0–3).
 //!
-//! Constellation **Alpha** (user: ALPHA) grip LEDs: add-board `0x65`, LED 1.
-//! Constellation **Alpha Prime**: extra-board `0x68`. LED maps are documented,
-//! not verified on this machine without a stick.
+//! Writes use `HidD_SetFeature` via hidapi `send_feature_report`. StarCore does
+//! **not** launch `VPC_LED_Control.exe`. Live HID is **Windows-only**.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -24,25 +25,20 @@ use super::{AppliedEffect, EffectKind, ZoneInfo};
 
 /// VIRPIL / Leaguer Microelectronics USB vendor ID.
 pub const VIRPIL_VID: u16 = 0x3344;
+/// Constellation Alpha Prime (WarBRD-D) left stick — user `virpil_hid_paths.json`.
+pub const ALPHA_PRIME_LEFT_PID: u16 = 0x83E8;
+/// Constellation Alpha Prime (WarBRD-D) right stick.
+pub const ALPHA_PRIME_RIGHT_PID: u16 = 0x43E8;
 
 const REPORT_LEN: usize = 38;
 const REPORT_ID: u8 = 0x02;
+/// Slave board / VPC_LED_Control command 103.
+const BOARD_SLAVE: u8 = 0x67;
 const REPORT_TAIL: u8 = 0xf0;
 const COLOR_HIGH_BIT: u8 = 0b1000_0000;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-pub enum BoardType {
-    #[allow(dead_code)]
-    Default = 0x64,
-    /// Grip LEDs on Constellation Alpha (and similar).
-    AddBoard = 0x65,
-    OnBoard = 0x66,
-    #[allow(dead_code)]
-    SlaveBoard = 0x67,
-    /// Constellation Alpha Prime.
-    ExtraBoard = 0x68,
-}
+const COLOR_FIRST: usize = 5;
+const COLOR_LAST: usize = 36;
+const GRIP_LED_COUNT: u8 = 10;
 
 #[derive(Debug, Clone)]
 pub struct VirpilHidInfo {
@@ -52,6 +48,8 @@ pub struct VirpilHidInfo {
     pub product: String,
     pub manufacturer: String,
     pub path: String,
+    /// USB interface number (`1` = MI_01 LED). `-1` if the bus did not report it.
+    pub interface: i32,
 }
 
 pub trait VirpilHid: Send + Sync {
@@ -88,6 +86,7 @@ fn enumerate_hid() -> Result<Vec<VirpilHidInfo>, String> {
             product: d.product_string().unwrap_or("").to_string(),
             manufacturer: d.manufacturer_string().unwrap_or("").to_string(),
             path: d.path().to_string_lossy().into_owned(),
+            interface: d.interface_number(),
         });
     }
     Ok(out)
@@ -160,7 +159,7 @@ impl LightingBackend for VirpilBackend {
         effect: &AppliedEffect,
         frame_rgb: [u8; 3],
     ) -> Result<(), CoreError> {
-        let DeviceHandle::Virpil { paths, profile, .. } = handle else {
+        let DeviceHandle::Virpil { paths, .. } = handle else {
             return Err(CoreError::msg("VIRPIL apply on non-VIRPIL handle"));
         };
         let color = if matches!(effect.kind, EffectKind::Off) {
@@ -168,14 +167,10 @@ impl LightingBackend for VirpilBackend {
         } else {
             frame_rgb
         };
-        let leds = leds_for_zone(*profile, zone)?;
-        let reports: Vec<Vec<u8>> = leds
-            .iter()
-            .map(|led| pack_led_report(led.board, led.led, color))
-            .collect();
+        let report = pack_for_zone(zone, color)?;
         let hid = self.hid.clone();
         let paths = paths.clone();
-        tokio::task::spawn_blocking(move || send_reports(&*hid, &paths, &reports))
+        tokio::task::spawn_blocking(move || send_reports(&*hid, &paths, &report))
             .await
             .map_err(|e| CoreError::msg(format!("VIRPIL HID join: {e}")))?
     }
@@ -191,7 +186,7 @@ fn empty_bridge(error: Option<&str>) -> DiscoverOutcome {
 fn discover_from_hid(list: Vec<VirpilHidInfo>) -> DiscoverOutcome {
     if list.is_empty() {
         return empty_bridge(Some(
-            "no HID device with VID 0x3344 (VIRPIL). Install VPC Software Suite / USB drivers, plug the stick, close VPC_LED_Control if it holds the device",
+            "no HID device with VID 0x3344 (VIRPIL). Install VPC Software Suite / USB drivers, plug the stick, close VPC Configuration if it holds the device",
         ));
     }
     let mut grouped: BTreeMap<(u16, u16, String), Vec<VirpilHidInfo>> = BTreeMap::new();
@@ -213,8 +208,20 @@ fn discover_from_hid(list: Vec<VirpilHidInfo>) -> DiscoverOutcome {
             .find(|s| !s.is_empty())
             .unwrap_or("")
             .to_string();
-        let profile = classify_profile(&product, &manufacturer);
-        let paths: Vec<String> = ifaces.iter().map(|i| i.path.clone()).collect();
+        let profile = classify_profile(&product, &manufacturer, pid);
+        let led_paths: Vec<String> = ifaces
+            .iter()
+            .filter(|i| is_led_control_interface(&i.path, i.interface))
+            .map(|i| i.path.clone())
+            .collect();
+        let stub_reason = if led_paths.is_empty() {
+            Some(
+                "HID lists the stick but LED interface MI_01 is missing (HidHide / exclusive VPC Configuration). Allow StarCore.exe on MI_01; joystick MI_00 cannot light LEDs."
+                    .into(),
+            )
+        } else {
+            None
+        };
         let id = device_id(vid, pid, if serial.is_empty() { None } else { Some(serial.as_str()) });
         let name = device_name(&product, pid, profile);
         devices.push(DiscoveredDevice {
@@ -224,14 +231,14 @@ fn discover_from_hid(list: Vec<VirpilHidInfo>) -> DiscoverOutcome {
             adapter: "virpil".into(),
             implemented: true,
             connected: true,
-            stub_reason: None,
+            stub_reason,
             software_animation: true,
-            zones: zones_for(profile),
+            zones: zones_for(),
             handle: DeviceHandle::Virpil {
                 vid,
                 pid,
                 serial: if serial.is_empty() { None } else { Some(serial) },
-                paths,
+                paths: led_paths,
                 profile,
             },
         });
@@ -276,7 +283,20 @@ fn device_name(product: &str, pid: u16, profile: VirpilProfile) -> String {
     }
 }
 
-pub fn classify_profile(product: &str, manufacturer: &str) -> VirpilProfile {
+/// LED writes go to USB interface 1 (`MI_01`). MI_00 is the joystick collection;
+/// SetFeature can succeed there without lighting anything (the old Gremlin bug).
+pub fn is_led_control_interface(path: &str, interface: i32) -> bool {
+    let p = path.to_ascii_uppercase();
+    if p.contains("MI_00") && !p.contains("MI_01") {
+        return false;
+    }
+    p.contains("MI_01") || interface == 1
+}
+
+pub fn classify_profile(product: &str, manufacturer: &str, pid: u16) -> VirpilProfile {
+    if pid == ALPHA_PRIME_LEFT_PID || pid == ALPHA_PRIME_RIGHT_PID {
+        return VirpilProfile::ConstellationAlphaPrime;
+    }
     let blob = format!("{product} {manufacturer}").to_ascii_lowercase();
     if blob.contains("prime") {
         return VirpilProfile::ConstellationAlphaPrime;
@@ -287,163 +307,69 @@ pub fn classify_profile(product: &str, manufacturer: &str) -> VirpilProfile {
     VirpilProfile::GenericVpc
 }
 
-#[derive(Debug, Clone, Copy)]
-struct LedAddr {
-    board: BoardType,
-    led: u8,
+fn zones_for() -> Vec<ZoneInfo> {
+    let mut zones = vec![ZoneInfo {
+        id: "grip".into(),
+        name: "All grip LEDs (VPC cmd 103 / board 0x67)".into(),
+        led_count: u32::from(GRIP_LED_COUNT),
+    }];
+    for n in 1..=GRIP_LED_COUNT {
+        zones.push(ZoneInfo {
+            id: format!("led-{n}"),
+            name: format!("Grip LED {n}"),
+            led_count: 1,
+        });
+    }
+    zones
 }
 
-fn zones_for(profile: VirpilProfile) -> Vec<ZoneInfo> {
-    match profile {
-        VirpilProfile::ConstellationAlpha => vec![
-            ZoneInfo {
-                id: "grip".into(),
-                name: "Grip LED 1 (Constellation Alpha, documented)".into(),
-                led_count: 1,
-            },
-            ZoneInfo {
-                id: "add-board".into(),
-                name: "Add-board LEDs 1–4".into(),
-                led_count: 4,
-            },
-        ],
-        VirpilProfile::ConstellationAlphaPrime => vec![
-            ZoneInfo {
-                id: "grip".into(),
-                name: "Extra-board LED 1 (Alpha Prime, documented)".into(),
-                led_count: 1,
-            },
-            ZoneInfo {
-                id: "extra-board".into(),
-                name: "Extra-board LEDs 1–10 (Alpha Prime)".into(),
-                led_count: 10,
-            },
-        ],
-        VirpilProfile::GenericVpc => vec![
-            ZoneInfo {
-                id: "grip".into(),
-                name: "Add-board LED 1 (Alpha grip if this is a Constellation)".into(),
-                led_count: 1,
-            },
-            ZoneInfo {
-                id: "add-board".into(),
-                name: "Add-board LEDs 1–4".into(),
-                led_count: 4,
-            },
-            ZoneInfo {
-                id: "on-board".into(),
-                name: "On-board LEDs 1–20".into(),
-                led_count: 20,
-            },
-            ZoneInfo {
-                id: "extra-board".into(),
-                name: "Extra-board LEDs 1–10 (Alpha Prime)".into(),
-                led_count: 10,
-            },
-        ],
+fn pack_for_zone(zone: Option<&str>, rgb: [u8; 3]) -> Result<Vec<u8>, CoreError> {
+    match zone {
+        None | Some("") | Some("grip") | Some("all") | Some("add-board") | Some("on-board") | Some("extra-board") => {
+            Ok(pack_grip_all(rgb))
+        }
+        Some(z) => {
+            if let Some(rest) = z.strip_prefix("led-") {
+                let n: u8 = rest
+                    .parse()
+                    .map_err(|_| CoreError::msg(format!("unknown VIRPIL zone {z}")))?;
+                if !(1..=32).contains(&n) {
+                    return Err(CoreError::msg(format!("VIRPIL LED index {n} out of 1..=32")));
+                }
+                return Ok(pack_grip_led(n, rgb));
+            }
+            Err(CoreError::msg(format!("unknown VIRPIL zone {z}")))
+        }
     }
 }
 
-fn leds_for_zone(profile: VirpilProfile, zone: Option<&str>) -> Result<Vec<LedAddr>, CoreError> {
-    let all = match profile {
-        VirpilProfile::ConstellationAlpha => add_board_range(1, 4),
-        VirpilProfile::ConstellationAlphaPrime => extra_board_range(1, 10),
-        VirpilProfile::GenericVpc => {
-            let mut v = add_board_range(1, 4);
-            v.extend(on_board_range(1, 20));
-            v.extend(extra_board_range(1, 10));
-            v
-        }
-    };
-    let Some(z) = zone.filter(|s| !s.is_empty()) else {
-        return Ok(unique_leds(all));
-    };
-    let selected = match z {
-        "grip" => match profile {
-            VirpilProfile::ConstellationAlphaPrime => extra_board_range(1, 1),
-            _ => add_board_range(1, 1),
-        },
-        "add-board" => add_board_range(1, 4),
-        "on-board" => on_board_range(1, 20),
-        "extra-board" => extra_board_range(1, 10),
-        _ => {
-            return Err(CoreError::msg(format!("unknown VIRPIL zone {z}")));
-        }
-    };
-    Ok(selected)
-}
-
-fn add_board_range(from: u8, to: u8) -> Vec<LedAddr> {
-    (from..=to)
-        .map(|led| LedAddr {
-            board: BoardType::AddBoard,
-            led,
-        })
-        .collect()
-}
-
-fn on_board_range(from: u8, to: u8) -> Vec<LedAddr> {
-    (from..=to)
-        .map(|led| LedAddr {
-            board: BoardType::OnBoard,
-            led,
-        })
-        .collect()
-}
-
-fn extra_board_range(from: u8, to: u8) -> Vec<LedAddr> {
-    (from..=to)
-        .map(|led| LedAddr {
-            board: BoardType::ExtraBoard,
-            led,
-        })
-        .collect()
-}
-
-fn unique_leds(leds: Vec<LedAddr>) -> Vec<LedAddr> {
-    let mut seen = Vec::new();
-    for led in leds {
-        if !seen.iter().any(|s: &LedAddr| s.board == led.board && s.led == led.led) {
-            seen.push(led);
-        }
-    }
-    seen
-}
-
-fn send_reports(hid: &dyn VirpilHid, paths: &[String], reports: &[Vec<u8>]) -> Result<(), CoreError> {
-    if paths.is_empty() {
-        return Err(CoreError::msg("VIRPIL HID has no device path"));
+fn send_reports(hid: &dyn VirpilHid, paths: &[String], report: &[u8]) -> Result<(), CoreError> {
+    let led_paths: Vec<&String> = paths.iter().filter(|p| !is_joystick_path(p)).collect();
+    if led_paths.is_empty() {
+        return Err(CoreError::msg(
+            "VIRPIL LED interface MI_01 missing. HID lists the stick but writes must go to MI_01 (not joystick MI_00). Close VPC Configuration / Gremlin exclusive lock, and allow StarCore.exe in HidHide.",
+        ));
     }
     let mut last = String::from("no HID path tried");
-    for report in reports {
-        let mut ok = false;
-        for path in paths {
-            match hid.send_feature(path, report) {
-                Ok(()) => {
-                    ok = true;
-                    break;
-                }
-                Err(e) => last = format!("{path}: {e}"),
-            }
+    let mut ok = false;
+    for path in led_paths {
+        match hid.send_feature(path, report) {
+            Ok(()) => ok = true,
+            Err(e) => last = format!("{path}: {e}"),
         }
-        if !ok {
-            return Err(CoreError::msg(format!("VIRPIL SetFeature failed ({last})")));
-        }
+    }
+    if !ok {
+        return Err(CoreError::msg(format!("VIRPIL SetFeature failed ({last})")));
     }
     Ok(())
 }
 
-fn command_id(board: BoardType, led: u8) -> u8 {
-    match board {
-        BoardType::Default => 0,
-        BoardType::AddBoard => led,
-        BoardType::OnBoard => 4 + led,
-        BoardType::SlaveBoard => 24 + led,
-        BoardType::ExtraBoard => 44 + led,
-    }
+fn is_joystick_path(path: &str) -> bool {
+    let p = path.to_ascii_uppercase();
+    p.contains("MI_00") && !p.contains("MI_01")
 }
 
-/// Quantize 8-bit channel to VIRPIL 2-bit (off / ~30% / ~60% / 100%).
+/// Quantize 8-bit channel to VIRPIL 2-bit (00/40/80/FF → 0–3).
 pub fn quantize_channel(v: u8) -> u8 {
     match v {
         0..=31 => 0,
@@ -460,17 +386,32 @@ pub fn color_byte(rgb: [u8; 3]) -> u8 {
     COLOR_HIGH_BIT | r | (g << 2) | (b << 4)
 }
 
-/// 38-byte HID Feature report. Byte 0 is report id `0x02` (same buffer HidSharp sends).
-pub fn pack_led_report(board: BoardType, led: u8, rgb: [u8; 3]) -> Vec<u8> {
+fn empty_report() -> Vec<u8> {
     let mut data = vec![0u8; REPORT_LEN];
     data[0] = REPORT_ID;
-    data[1] = board as u8;
-    data[2] = command_id(board, led);
-    let idx = led as usize + 4;
-    if idx < REPORT_LEN - 1 {
+    data[1] = BOARD_SLAVE;
+    data[2] = 0x00;
+    data[REPORT_LEN - 1] = REPORT_TAIL;
+    data
+}
+
+/// All grip LEDs, same color — `vpc_led_native.build_report` / VPC cmd 103.
+pub fn pack_grip_all(rgb: [u8; 3]) -> Vec<u8> {
+    let mut data = empty_report();
+    let c = color_byte(rgb);
+    for slot in data.iter_mut().take(COLOR_LAST + 1).skip(COLOR_FIRST) {
+        *slot = c;
+    }
+    data
+}
+
+/// One grip LED — `vpc_led_native.build_report_grip_led` (LED n → byte 4+n).
+pub fn pack_grip_led(led: u8, rgb: [u8; 3]) -> Vec<u8> {
+    let mut data = empty_report();
+    let idx = 4usize + led as usize;
+    if idx <= COLOR_LAST {
         data[idx] = color_byte(rgb);
     }
-    data[REPORT_LEN - 1] = REPORT_TAIL;
     data
 }
 
@@ -495,16 +436,31 @@ pub struct FakeVirpilHid {
 
 #[cfg(test)]
 impl FakeVirpilHid {
+    /// Left Alpha Prime as on the user's PC: joystick MI_00 + LED MI_01.
     pub fn alpha_stick() -> Arc<Self> {
         Arc::new(Self {
-            devices: Mutex::new(vec![VirpilHidInfo {
-                vid: VIRPIL_VID,
-                pid: 0x412F,
-                serial: None,
-                product: "Constellation ALPHA-R".into(),
-                manufacturer: "VIRPIL".into(),
-                path: "/fake/hid/alpha".into(),
-            }]),
+            devices: Mutex::new(vec![
+                VirpilHidInfo {
+                    vid: VIRPIL_VID,
+                    pid: ALPHA_PRIME_LEFT_PID,
+                    serial: None,
+                    product: "L-VPC Stick".into(),
+                    manufacturer: "VIRPIL".into(),
+                    path: r"\\?\HID#VID_3344&PID_83E8&MI_00#8&deadbeef&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}"
+                        .into(),
+                    interface: 0,
+                },
+                VirpilHidInfo {
+                    vid: VIRPIL_VID,
+                    pid: ALPHA_PRIME_LEFT_PID,
+                    serial: None,
+                    product: "L-VPC Stick".into(),
+                    manufacturer: "VIRPIL".into(),
+                    path: r"\\?\HID#VID_3344&PID_83E8&MI_01#8&2e1d7688&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}"
+                        .into(),
+                    interface: 1,
+                },
+            ]),
             sent: Mutex::new(Vec::new()),
             fail_enumerate: Mutex::new(None),
         })
@@ -529,35 +485,39 @@ impl VirpilHid for FakeVirpilHid {
 mod tests {
     use super::*;
 
+    /// Captured red packet: `02 67 00 00 00 00 83 … 83 F0` (bytes 5..=36 = 0x83).
     #[test]
-    fn sample_onboard_led1_off_matches_docs() {
-        // Community sample: onboard LED 1, color 0x80 (all channels off + high bit).
-        let p = pack_led_report(BoardType::OnBoard, 1, [0, 0, 0]);
+    fn grip_all_red_matches_wireshark_cmd_103() {
+        let p = pack_grip_all([255, 0, 0]);
         assert_eq!(p.len(), 38);
         assert_eq!(p[0], 0x02);
-        assert_eq!(p[1], 0x66);
-        assert_eq!(p[2], 0x05);
-        assert_eq!(p[5], 0x80);
+        assert_eq!(p[1], 0x67);
+        assert_eq!(p[2], 0x00);
+        assert_eq!(&p[3..5], &[0x00, 0x00]);
+        assert_eq!(p[5], 0x83);
+        assert_eq!(p[36], 0x83);
+        assert!(p[5..=36].iter().all(|&b| b == 0x83));
         assert_eq!(p[37], 0xf0);
-        assert!(p[3..5].iter().all(|&b| b == 0));
-        assert!(p[6..37].iter().all(|&b| b == 0));
-    }
-
-    #[test]
-    fn alpha_grip_is_add_board_led1() {
-        let p = pack_led_report(BoardType::AddBoard, 1, [255, 0, 0]);
-        assert_eq!(p[1], 0x65);
-        assert_eq!(p[2], 0x01);
         assert_eq!(p[5], color_byte([255, 0, 0]));
-        assert_eq!(p[5], 0b1000_0011); // full red
     }
 
     #[test]
-    fn alpha_prime_extra_board_command_ids() {
-        let p = pack_led_report(BoardType::ExtraBoard, 1, [0, 255, 0]);
-        assert_eq!(p[1], 0x68);
-        assert_eq!(p[2], 45); // 44 + 1
-        assert_eq!(p[5], 0b1000_1100); // full green
+    fn grip_led1_red_only_byte_5() {
+        let p = pack_grip_led(1, [255, 0, 0]);
+        assert_eq!(p[0], 0x02);
+        assert_eq!(p[1], 0x67);
+        assert_eq!(p[2], 0x00);
+        assert_eq!(p[5], 0x83);
+        assert!(p[6..37].iter().all(|&b| b == 0));
+        assert_eq!(p[37], 0xf0);
+    }
+
+    #[test]
+    fn grip_led2_uses_byte_6() {
+        let p = pack_grip_led(2, [0, 0, 255]);
+        assert_eq!(p[5], 0);
+        assert_eq!(p[6], color_byte([0, 0, 255]));
+        assert_eq!(p[6], 0xb0);
     }
 
     #[test]
@@ -569,16 +529,37 @@ mod tests {
     }
 
     #[test]
-    fn classify_alpha_vs_prime_vs_generic() {
+    fn classify_by_pid_even_without_prime_in_usb_name() {
         assert_eq!(
-            classify_profile("Constellation ALPHA-R", "VIRPIL"),
+            classify_profile("L-VPC Stick", "VIRPIL", ALPHA_PRIME_LEFT_PID),
+            VirpilProfile::ConstellationAlphaPrime
+        );
+        assert_eq!(
+            classify_profile("L-VPC Stick", "VIRPIL", ALPHA_PRIME_RIGHT_PID),
+            VirpilProfile::ConstellationAlphaPrime
+        );
+        assert_eq!(
+            classify_profile("Constellation ALPHA-R", "VIRPIL", 0x412F),
             VirpilProfile::ConstellationAlpha
         );
         assert_eq!(
-            classify_profile("Constellation Alpha Prime", ""),
+            classify_profile("Constellation Alpha Prime", "", 0x0001),
             VirpilProfile::ConstellationAlphaPrime
         );
-        assert_eq!(classify_profile("VPC Stick MT-50CM2", "LME"), VirpilProfile::GenericVpc);
+        assert_eq!(
+            classify_profile("VPC Stick MT-50CM2", "LME", 0x0001),
+            VirpilProfile::GenericVpc
+        );
+    }
+
+    #[test]
+    fn mi01_is_led_mi00_is_joystick() {
+        let mi01 = r"\\?\HID#VID_3344&PID_83E8&MI_01#8&2e1d7688&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
+        let mi00 = r"\\?\HID#VID_3344&PID_83E8&MI_00#8&deadbeef&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
+        assert!(is_led_control_interface(mi01, 1));
+        assert!(!is_led_control_interface(mi00, 0));
+        assert!(is_led_control_interface("/dev/hidraw1", 1));
+        assert!(!is_led_control_interface("/dev/hidraw0", 0));
     }
 
     #[test]
@@ -605,15 +586,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn discover_and_apply_alpha_grip() {
+    async fn discover_keeps_only_mi01_and_apply_fills_grip() {
         let hid = FakeVirpilHid::alpha_stick();
         let backend = VirpilBackend::with_hid(hid.clone());
         let out = backend.discover().await;
         assert_eq!(out.devices.len(), 1);
-        assert_eq!(out.devices[0].id, "virpil:3344:412f");
+        assert_eq!(out.devices[0].id, "virpil:3344:83e8");
         assert!(out.devices[0].implemented);
         assert_eq!(out.devices[0].kind, "hotas");
         assert!(out.devices[0].zones.iter().any(|z| z.id == "grip"));
+        assert!(out.devices[0].zones.iter().any(|z| z.id == "led-1"));
+        let DeviceHandle::Virpil { paths, .. } = &out.devices[0].handle else {
+            panic!("expected VIRPIL handle");
+        };
+        assert_eq!(paths.len(), 1);
+        assert!(paths[0].to_ascii_uppercase().contains("MI_01"));
         let handle = out.devices[0].handle.clone();
         backend
             .apply(
@@ -631,6 +618,69 @@ mod tests {
             .unwrap();
         let sent = hid.sent.lock().unwrap().clone();
         assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0].1, pack_led_report(BoardType::AddBoard, 1, [255, 0, 0]));
+        assert!(sent[0].0.to_ascii_uppercase().contains("MI_01"));
+        assert!(!sent[0].0.to_ascii_uppercase().contains("MI_00"));
+        assert_eq!(sent[0].1, pack_grip_all([255, 0, 0]));
+    }
+
+    #[tokio::test]
+    async fn apply_led1_sends_one_byte_not_ten_reports() {
+        let hid = FakeVirpilHid::alpha_stick();
+        let backend = VirpilBackend::with_hid(hid.clone());
+        let out = backend.discover().await;
+        backend
+            .apply(
+                &out.devices[0].handle,
+                Some("led-1"),
+                &AppliedEffect {
+                    kind: EffectKind::Static,
+                    color: "#ff0000".into(),
+                    brightness: 1.0,
+                    speed_ms: 700,
+                },
+                [255, 0, 0],
+            )
+            .await
+            .unwrap();
+        let sent = hid.sent.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].1, pack_grip_led(1, [255, 0, 0]));
+    }
+
+    #[tokio::test]
+    async fn apply_without_mi01_errors() {
+        let hid = Arc::new(FakeVirpilHid {
+            devices: Mutex::new(vec![VirpilHidInfo {
+                vid: VIRPIL_VID,
+                pid: ALPHA_PRIME_LEFT_PID,
+                serial: None,
+                product: "L-VPC Stick".into(),
+                manufacturer: "VIRPIL".into(),
+                path: r"\\?\HID#VID_3344&PID_83E8&MI_00#only-joystick".into(),
+                interface: 0,
+            }]),
+            sent: Mutex::new(Vec::new()),
+            fail_enumerate: Mutex::new(None),
+        });
+        let backend = VirpilBackend::with_hid(hid.clone());
+        let out = backend.discover().await;
+        assert_eq!(out.devices.len(), 1);
+        assert!(out.devices[0].stub_reason.as_ref().unwrap().contains("MI_01"));
+        let err = backend
+            .apply(
+                &out.devices[0].handle,
+                Some("grip"),
+                &AppliedEffect {
+                    kind: EffectKind::Static,
+                    color: "#ff0000".into(),
+                    brightness: 1.0,
+                    speed_ms: 700,
+                },
+                [255, 0, 0],
+            )
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("MI_01"));
+        assert!(hid.sent.lock().unwrap().is_empty());
     }
 }

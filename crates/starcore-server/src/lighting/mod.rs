@@ -689,9 +689,9 @@ mod tests {
         assert!(ids.contains(&"keyboard"));
         assert!(ids.contains(&"openrgb:0"));
         assert!(ids.contains(&"wled:127.0.0.1:80"));
-        assert!(ids.contains(&"virpil:3344:412f"));
+        assert!(ids.contains(&"virpil:3344:83e8"));
         assert!(ids.contains(&"windows-dynamic-lighting"));
-        let virpil = snap.devices.iter().find(|d| d.id == "virpil:3344:412f").unwrap();
+        let virpil = snap.devices.iter().find(|d| d.id == "virpil:3344:83e8").unwrap();
         assert!(virpil.implemented);
         assert_eq!(virpil.kind, "hotas");
         let wdl = snap
@@ -778,15 +778,17 @@ mod tests {
         );
         engine.discover().await;
         let out = engine
-            .apply("virpil:3344:412f", Some("grip"), lease("wf", 40, "#ff0000"))
+            .apply("virpil:3344:83e8", Some("grip"), lease("wf", 40, "#ff0000"))
             .await
             .unwrap();
         assert!(out.ok);
         assert!(!out.skipped);
         let sent = hid.sent.lock().unwrap();
         assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0].1[1], 0x65);
-        assert_eq!(sent[0].1[2], 0x01);
+        assert!(sent[0].0.to_ascii_uppercase().contains("MI_01"));
+        assert_eq!(sent[0].1[1], 0x67);
+        assert_eq!(sent[0].1[2], 0x00);
+        assert!(sent[0].1[5..=36].iter().all(|&b| b == 0x83));
     }
 
     #[tokio::test]
