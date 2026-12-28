@@ -189,10 +189,16 @@ impl LightingEngine {
     ) -> Result<ActionOutcome, CoreError> {
         let plan = {
             let mut g = self.inner.lock().unwrap();
+            let device_id = resolve_device_id(&g.devices, device_id).ok_or_else(|| {
+                CoreError::msg(format!(
+                    "unknown RGB device {device_id}. Known: {}",
+                    known_device_ids(&g.devices)
+                ))
+            })?;
             {
                 let dev = g
                     .devices
-                    .get_mut(device_id)
+                    .get_mut(&device_id)
                     .ok_or_else(|| CoreError::msg(format!("unknown RGB device {device_id}")))?;
                 if !dev.implemented {
                     return Ok(ActionOutcome {
@@ -208,7 +214,7 @@ impl LightingEngine {
                 insert_lease(&mut dev.stack, lease);
                 recompute(dev);
             }
-            hardware_plan(&g, device_id, zone, self.origin)
+            hardware_plan(&g, &device_id, zone, self.origin)
         };
         self.dispatch(plan, "rgb.set", &format!("RGB applied on {device_id}"))
             .await
@@ -482,12 +488,162 @@ fn recompute(dev: &mut LightingDevice) {
 }
 
 fn parse_effect(name: &str) -> EffectKind {
-    match name {
-        "static" => EffectKind::Static,
+    match name.trim().to_ascii_lowercase().as_str() {
+        "static" | "solid" | "on" => EffectKind::Static,
         "blink" => EffectKind::Blink,
         "gradient" => EffectKind::Gradient,
         "off" => EffectKind::Off,
-        _ => EffectKind::Pulse,
+        "pulse" | "breathe" => EffectKind::Pulse,
+        _ => EffectKind::Static,
+    }
+}
+
+fn param_str<'a>(params: &'a serde_json::Value, keys: &[&str]) -> Option<&'a str> {
+    keys.iter().find_map(|k| {
+        params
+            .get(*k)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    })
+}
+
+fn param_f64(params: &serde_json::Value, keys: &[&str]) -> Option<f64> {
+    keys.iter().find_map(|k| {
+        params.get(*k).and_then(|v| {
+            v.as_f64()
+                .or_else(|| v.as_i64().map(|n| n as f64))
+                .or_else(|| v.as_u64().map(|n| n as f64))
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+        })
+    })
+}
+
+fn channel_u8(v: &serde_json::Value) -> Option<u8> {
+    if let Some(n) = v.as_u64() {
+        return Some(n.min(255) as u8);
+    }
+    if let Some(n) = v.as_i64() {
+        return Some(n.clamp(0, 255) as u8);
+    }
+    if let Some(n) = v.as_f64() {
+        return Some(n.clamp(0.0, 255.0).round() as u8);
+    }
+    let s = v.as_str()?.trim().trim_start_matches('#');
+    if s.len() == 2 {
+        return u8::from_str_radix(s, 16).ok();
+    }
+    if s.len() == 1 {
+        return u8::from_str_radix(s, 16).ok().map(|n| n * 17);
+    }
+    s.parse::<u16>().ok().map(|n| n.min(255) as u8)
+}
+
+/// Workflow `rgb.set` params the UI textarea accepts (`deviceId` / `zone` / `color` / `effect`).
+#[derive(Debug, Clone, PartialEq)]
+struct RgbSetParams {
+    device_ids: Vec<String>,
+    zone: Option<String>,
+    color: String,
+    kind: EffectKind,
+    brightness: f32,
+    speed_ms: u32,
+}
+
+fn parse_rgb_set_params(params: &serde_json::Value) -> RgbSetParams {
+    let mut device_ids = Vec::new();
+    for key in ["deviceId", "device_id", "device"] {
+        match params.get(key) {
+            Some(serde_json::Value::String(s)) if !s.trim().is_empty() => {
+                device_ids.push(s.trim().to_string());
+                break;
+            }
+            Some(serde_json::Value::Array(arr)) => {
+                device_ids.extend(
+                    arr.iter()
+                        .filter_map(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(ToOwned::to_owned),
+                );
+                break;
+            }
+            _ => {}
+        }
+    }
+    if device_ids.is_empty() {
+        device_ids.push("keyboard".into());
+    }
+
+    let zone = param_str(params, &["zone", "zoneId", "zone_id"]).and_then(|z| {
+        let z = z.trim();
+        if z.is_empty() || z.eq_ignore_ascii_case("all") {
+            None
+        } else {
+            Some(z.to_string())
+        }
+    });
+    let zone = zone.or_else(|| {
+        params.get("led").and_then(|v| {
+            if let Some(n) = v.as_u64() {
+                return Some(format!("led-{n}"));
+            }
+            let s = v.as_str()?.trim();
+            if s.is_empty() {
+                return None;
+            }
+            if s.chars().all(|c| c.is_ascii_digit()) {
+                Some(format!("led-{s}"))
+            } else {
+                Some(s.to_string())
+            }
+        })
+    });
+
+    let color = param_str(params, &["color", "hex"])
+        .map(|c| {
+            if c.starts_with('#') {
+                c.to_string()
+            } else {
+                format!("#{c}")
+            }
+        })
+        .or_else(|| {
+            let r = params.get("r").or_else(|| params.get("R")).and_then(channel_u8)?;
+            let g = params.get("g").or_else(|| params.get("G")).and_then(channel_u8)?;
+            let b = params.get("b").or_else(|| params.get("B")).and_then(channel_u8)?;
+            Some(format!("#{r:02x}{g:02x}{b:02x}"))
+        })
+        .unwrap_or_else(|| "#ff2a2a".into());
+
+    let kind = parse_effect(param_str(params, &["effect", "mode"]).unwrap_or("static"));
+    let brightness = param_f64(params, &["brightness"]).unwrap_or(1.0) as f32;
+    let speed_ms = param_f64(params, &["speedMs", "speed_ms"]).unwrap_or(700.0) as u32;
+    RgbSetParams {
+        device_ids,
+        zone,
+        color,
+        kind,
+        brightness,
+        speed_ms,
+    }
+}
+
+fn resolve_device_id(devices: &HashMap<String, LightingDevice>, requested: &str) -> Option<String> {
+    if devices.contains_key(requested) {
+        return Some(requested.to_string());
+    }
+    let lower = requested.to_ascii_lowercase();
+    devices.keys().find(|k| k.to_ascii_lowercase() == lower).cloned()
+}
+
+fn known_device_ids(devices: &HashMap<String, LightingDevice>) -> String {
+    let mut ids: Vec<_> = devices.keys().cloned().collect();
+    ids.sort();
+    if ids.is_empty() {
+        "(none — Lighting Studio → Save & discover)".into()
+    } else {
+        ids.join(", ")
     }
 }
 
@@ -500,36 +656,62 @@ impl ActionExecutor for LightingEngine {
     async fn execute(&self, spec: &ActionSpec, ctx: &ActionContext) -> Result<ActionOutcome, CoreError> {
         match spec.kind.as_str() {
             "rgb.set" => {
-                let device_id = spec
-                    .params
-                    .get("deviceId")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("keyboard");
-                let zone = spec.params.get("zone").and_then(|v| v.as_str());
-                let color = spec
-                    .params
-                    .get("color")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("#ff2a2a")
-                    .to_string();
-                let kind = parse_effect(spec.params.get("effect").and_then(|v| v.as_str()).unwrap_or("pulse"));
-                let brightness = spec.params.get("brightness").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
-                let speed_ms = spec.params.get("speedMs").and_then(|v| v.as_u64()).unwrap_or(700) as u32;
-                self.apply(
-                    device_id,
-                    zone,
-                    RgbLease {
-                        workflow_id: Some(ctx.workflow_id.clone()),
-                        priority: ctx.priority,
-                        effect: AppliedEffect {
-                            kind,
-                            color,
-                            brightness,
-                            speed_ms,
+                let parsed = parse_rgb_set_params(&spec.params);
+                let mut last = ActionOutcome {
+                    action_id: spec.id.clone(),
+                    ok: false,
+                    message: "rgb.set: no deviceId".into(),
+                    skipped: true,
+                };
+                for requested in &parsed.device_ids {
+                    let resolved = {
+                        let g = self.inner.lock().unwrap();
+                        resolve_device_id(&g.devices, requested).ok_or_else(|| {
+                            format!(
+                                "unknown RGB device {requested}. Known: {}. Lighting Studio → Save & discover, then use that exact id (hex is lowercase).",
+                                known_device_ids(&g.devices)
+                            )
+                        })
+                    };
+                    let device_id = match resolved {
+                        Ok(id) => id,
+                        Err(message) => {
+                            last = ActionOutcome {
+                                action_id: spec.id.clone(),
+                                ok: false,
+                                message,
+                                skipped: true,
+                            };
+                            continue;
+                        }
+                    };
+                    last = match self
+                        .apply(
+                            &device_id,
+                            parsed.zone.as_deref(),
+                            RgbLease {
+                                workflow_id: Some(ctx.workflow_id.clone()),
+                                priority: ctx.priority,
+                                effect: AppliedEffect {
+                                    kind: parsed.kind,
+                                    color: parsed.color.clone(),
+                                    brightness: parsed.brightness,
+                                    speed_ms: parsed.speed_ms,
+                                },
+                            },
+                        )
+                        .await
+                    {
+                        Ok(out) => out,
+                        Err(e) => ActionOutcome {
+                            action_id: spec.id.clone(),
+                            ok: false,
+                            message: e.to_string(),
+                            skipped: false,
                         },
-                    },
-                )
-                .await
+                    };
+                }
+                Ok(last)
             }
             "rgb.restore" | "rgb.clear" => self.restore_workflow(&ctx.workflow_id).await,
             _ => Ok(ActionOutcome {
@@ -817,6 +999,99 @@ mod tests {
         let sent = wled.sent.lock().unwrap().clone();
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].0, [0, 255, 136]);
+    }
+
+    #[test]
+    fn rgb_set_params_accept_ui_aliases() {
+        let p = parse_rgb_set_params(&serde_json::json!({
+            "deviceId": "virpil:3344:83e8",
+            "zone": "grip",
+            "color": "#FF0000",
+            "effect": "static"
+        }));
+        assert_eq!(p.device_ids, vec!["virpil:3344:83e8"]);
+        assert_eq!(p.zone.as_deref(), Some("grip"));
+        assert_eq!(p.color, "#FF0000");
+        assert_eq!(p.kind, EffectKind::Static);
+
+        let aliased = parse_rgb_set_params(&serde_json::json!({
+            "device": "virpil:3344:83E8",
+            "led": 1,
+            "r": "FF",
+            "g": 0,
+            "b": 0
+        }));
+        assert_eq!(aliased.device_ids, vec!["virpil:3344:83E8"]);
+        assert_eq!(aliased.zone.as_deref(), Some("led-1"));
+        assert_eq!(aliased.color, "#ff0000");
+        assert_eq!(aliased.kind, EffectKind::Static);
+
+        let omitted_effect = parse_rgb_set_params(&serde_json::json!({
+            "deviceId": "virpil:3344:83e8",
+            "color": "#ff0000"
+        }));
+        assert_eq!(omitted_effect.kind, EffectKind::Static);
+        assert_eq!(omitted_effect.zone, None);
+    }
+
+    #[tokio::test]
+    async fn rgb_set_device_alias_and_case_hits_virpil() {
+        let hid = super::virpil::FakeVirpilHid::alpha_stick();
+        let engine = LightingEngine::with_backends(
+            EventBus::new(),
+            vec![Arc::new(super::virpil::VirpilBackend::with_hid(hid.clone())) as Arc<dyn LightingBackend>],
+        );
+        engine.discover().await;
+        let spec = ActionSpec {
+            id: "a".into(),
+            kind: "rgb.set".into(),
+            params: serde_json::json!({
+                "device": "virpil:3344:83E8",
+                "zone": "grip",
+                "color": "#FF0000"
+            }),
+        };
+        let ctx = ActionContext {
+            workflow_id: "red".into(),
+            workflow_name: "red".into(),
+            priority: 50,
+            snapshot: Simulator::new().snapshot(),
+            source: ExecSource::PlayerIntent,
+            interpolated_params: spec.params.clone(),
+        };
+        let out = engine.execute(&spec, &ctx).await.unwrap();
+        assert!(out.ok, "{}", out.message);
+        let sent = hid.sent.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].1[1], 0x67);
+        assert!(sent[0].1[5..=36].iter().all(|&b| b == 0x83));
+    }
+
+    #[tokio::test]
+    async fn rgb_set_unknown_device_lists_known_ids() {
+        let (engine, _, _) = harness().await;
+        let spec = ActionSpec {
+            id: "a".into(),
+            kind: "rgb.set".into(),
+            params: serde_json::json!({
+                "deviceId": "virpil:3344:dead",
+                "zone": "grip",
+                "color": "#ff0000",
+                "effect": "static"
+            }),
+        };
+        let ctx = ActionContext {
+            workflow_id: "red".into(),
+            workflow_name: "red".into(),
+            priority: 50,
+            snapshot: Simulator::new().snapshot(),
+            source: ExecSource::Automatic,
+            interpolated_params: spec.params.clone(),
+        };
+        let out = engine.execute(&spec, &ctx).await.unwrap();
+        assert!(!out.ok);
+        assert!(out.message.contains("unknown RGB device"));
+        assert!(out.message.contains("virpil:3344:83e8") || out.message.contains("Known"));
     }
 
     #[test]

@@ -112,12 +112,20 @@ function Editor({ wf }: { wf: Workflow }) {
         <Button
           variant="ghost"
           onClick={() =>
-            void api.testWorkflow(draft.id).then((r) => {
-              const n = Array.isArray((r as { outcomes?: unknown[] }).outcomes)
-                ? (r as { outcomes: unknown[] }).outcomes.length
-                : 0;
-              setMsg(`Test dispatched ${n} actions (player intent). Use Restore idle lighting to clear RGB.`);
-            })
+            void (async () => {
+              const saved = await api.saveWorkflow(draft);
+              await refresh();
+              const r = await api.testWorkflow(saved.id);
+              const outcomes = Array.isArray((r as { outcomes?: { ok?: boolean; message?: string }[] }).outcomes)
+                ? (r as { outcomes: { ok?: boolean; message?: string }[] }).outcomes
+                : [];
+              const fail = outcomes.find((o) => o.ok === false);
+              setMsg(
+                fail
+                  ? `Test: ${fail.message ?? "action failed"}`
+                  : `Test dispatched ${outcomes.length} actions (player intent). Use Restore idle lighting to clear RGB.`,
+              );
+            })()
           }
         >
           {t.wf.test}
@@ -445,8 +453,9 @@ function ActionList({
               className="input"
               value={a.kind}
               onChange={(e) => {
+                const kind = e.target.value;
                 const next = [...actions];
-                next[i] = { ...a, kind: e.target.value };
+                next[i] = { ...a, kind, params: defaultActionParams(kind) };
                 onChange(next);
               }}
             >
@@ -472,7 +481,7 @@ function ActionList({
               ))}
             </select>
             <textarea
-              className="input font-mono text-xs h-16"
+              className="input font-mono text-xs h-20"
               value={JSON.stringify(a.params)}
               onChange={(e) => {
                 try {
@@ -493,8 +502,46 @@ function ActionList({
           </li>
         ))}
       </ul>
+      {actions.some((a) => a.kind === "rgb.set") && (
+        <p className="text-[11px] text-white/40 mt-2 font-mono">
+          rgb.set: {"{"}"deviceId":"virpil:3344:83e8","zone":"grip","color":"#ff0000","effect":"static","brightness":1{"}"} —
+          Save, then Test. Ids are lowercase. Right stick: virpil:3344:43e8.
+        </p>
+      )}
     </div>
   );
+}
+
+function defaultActionParams(kind: string): Record<string, unknown> {
+  switch (kind) {
+    case "rgb.set":
+      return {
+        deviceId: "virpil:3344:83e8",
+        zone: "grip",
+        color: "#ff0000",
+        effect: "static",
+        brightness: 1,
+      };
+    case "rgb.restore":
+    case "rgb.clear":
+      return {};
+    case "audio.play":
+      return { sound: "warning", label: "Alert" };
+    case "notify.show":
+      return { title: "Alert", body: "" };
+    case "dashboard.notify":
+      return { title: "Alert", body: "" };
+    case "wait":
+      return { ms: 500 };
+    case "workflow.run":
+      return { workflowId: "" };
+    case "voice.speak":
+      return { text: "" };
+    case "sc.trigger_game_action":
+      return { name: "" };
+    default:
+      return {};
+  }
 }
 
 function Field({ label, children }: { label: string; children: ReactNode }) {

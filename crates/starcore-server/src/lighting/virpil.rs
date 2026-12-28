@@ -103,10 +103,20 @@ fn enumerate_hid() -> Result<Vec<VirpilHidInfo>, String> {
 #[cfg(windows)]
 fn send_feature_hid(path: &str, report: &[u8]) -> Result<(), String> {
     use std::ffi::CString;
-    let api = hidapi::HidApi::new().map_err(|e| e.to_string())?;
-    let cpath = CString::new(path).map_err(|e| e.to_string())?;
-    let dev = api.open_path(&cpath).map_err(|e| e.to_string())?;
-    dev.send_feature_report(report).map_err(|e| e.to_string())
+    let api = hidapi::HidApi::new().map_err(|e| format!("hidapi init: {e}"))?;
+    let cpath = CString::new(path).map_err(|e| format!("HID path is not a C string: {e}"))?;
+    let dev = api.open_path(&cpath).map_err(|e| {
+        format!(
+            "open_path MI_01 failed ({path}): {e}. Close VPC Configuration / Gremlin; allow StarCore.exe on MI_01 in HidHide."
+        )
+    })?;
+    // hidapi windows-native = HidD_SetFeature. First byte is report ID 0x02 (38-byte VPC packet).
+    dev.send_feature_report(report).map_err(|e| {
+        format!(
+            "HidD_SetFeature/send_feature_report failed on {path} ({} bytes): {e}",
+            report.len()
+        )
+    })
 }
 
 #[cfg(not(windows))]

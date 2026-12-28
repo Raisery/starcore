@@ -182,8 +182,21 @@ There is **no public VIRPIL LED SDK**. StarCore talks USB HID Feature reports on
 **Test**
 
 1. `cargo test -p starcore-server` — captured red packet `02 67 00 … 83 … F0`, MI_01 path filter, fake HID (no stick required).
-2. With the stick: Lighting Studio → **Save & discover**. A connected device `virpil:3344:83e8` (left) / `virpil:3344:43e8` (right) should appear. Preview zone **All grip LEDs**. Workflow `rgb.set` uses that `deviceId` (`zone`: `grip` for all LEDs, or `led-1` … `led-10`).
-3. If the device appears but stays dark: MI_01 is missing or HidHide blocked the write — the Studio stub reason / apply error names MI_01.
+2. With the stick: Lighting Studio → **Save & discover**. A connected device `virpil:3344:83e8` (left) / `virpil:3344:43e8` (right) should appear. Preview zone **All grip LEDs**.
+3. Workflow action `rgb.set` — the UI textarea is **JSON params only** (not `deviceId` as a sibling of `kind`). Exact object the engine reads:
+
+```json
+{
+  "deviceId": "virpil:3344:83e8",
+  "zone": "grip",
+  "color": "#ff0000",
+  "effect": "static",
+  "brightness": 1
+}
+```
+
+Add a second `rgb.set` with `"deviceId": "virpil:3344:43e8"` for the right stick. Ids are **lowercase** (`83e8`, not `83E8`). `effect` must be `"static"` for a solid color (omitting it used to default to `pulse`). Aliases: `device` / `device_id`, `r`/`g`/`b` (0–255 or `"FF"`), `led: 1` → zone `led-1`. **Save** the workflow before **Test** — Test runs the stored copy.
+4. If the device appears but stays dark: MI_01 is missing or HidHide blocked the write — the Studio stub reason / apply error names MI_01. The workflow log shows `unknown RGB device` if discover was skipped.
 
 ## Tests
 
