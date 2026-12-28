@@ -23,7 +23,8 @@
         "width": 1440,
         "height": 900,
         "resizable": true,
-        "visible": false,
+        "create": false,
+        "visible": true,
         "useHttpsScheme": false,
         "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights --allow-running-insecure-content"
       }

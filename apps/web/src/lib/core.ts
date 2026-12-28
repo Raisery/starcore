@@ -2,8 +2,9 @@
  * Origin of the local StarCore HTTP + WebSocket core.
  *
  * Empty string = same origin (Vite proxy in the browser, or axum serving the UI).
- * The Tauri webview is not on :8787 until we navigate it there; until then
- * (and in `tauri dev` against Vite) we talk to the in-process core explicitly.
+ * Packaged Tauri loads `http://127.0.0.1:8787` as the window's initial URL
+ * (no `navigate` / `set-webview-url`). `tauri dev` keeps Vite on :5173 for HMR
+ * and talks to the in-process core on :8787 explicitly.
  *
  * Never use `https://` against the core: Tauri 2's Windows custom protocol is
  * `https://tauri.localhost`, and mixed-content fetch to `http://127.0.0.1:8787`
