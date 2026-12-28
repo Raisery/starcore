@@ -1,0 +1,27 @@
+[package]
+name = "starcore-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "StarCore local HTTP + WebSocket server, persistence, and virtual device adapters"
+
+[dependencies]
+starcore-core.workspace = true
+starcore-engine.workspace = true
+starcore-sim.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+async-trait.workspace = true
+uuid.workspace = true
+tracing.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+axum = { version = "0.7.9", features = ["ws"] }
+tower-http = { version = "0.5.2", features = ["cors", "fs", "trace"] }
+rusqlite = { version = "0.32.1", features = ["bundled"] }
+tracing-subscriber = { version = "0.3.19", features = ["env-filter"] }
+futures-util = "0.3"
+tower = "0.5.1"
+hyper-util.workspace = true
+tokio-util.workspace = true

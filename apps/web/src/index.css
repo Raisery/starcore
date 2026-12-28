@@ -1,0 +1,65 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  background: #070b12;
+  color: #e8f4ff;
+}
+
+body {
+  margin: 0;
+  font-family: "IBM Plex Sans", system-ui, sans-serif;
+}
+
+.panel {
+  @apply rounded-xl border border-cyan-400/15 bg-night-850/80 backdrop-blur-sm;
+}
+
+.hud-label {
+  @apply font-display text-[11px] uppercase tracking-[0.18em] text-cyan-300/70;
+}
+
+@keyframes pulse-rgb {
+  0%,
+  100% {
+    filter: brightness(0.55);
+  }
+  50% {
+    filter: brightness(1.35);
+  }
+}
+
+@keyframes blink-rgb {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0.15;
+  }
+}
+
+.effect-pulse {
+  animation: pulse-rgb 0.8s ease-in-out infinite;
+}
+
+.effect-blink {
+  animation: blink-rgb 0.45s step-end infinite;
+}
+
+input[type="range"] {
+  accent-color: #22d3ee;
+}
+
+.input {
+  @apply w-full bg-night-900 border border-cyan-400/20 rounded px-2 py-2 text-sm text-white;
+}

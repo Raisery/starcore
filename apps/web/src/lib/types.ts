@@ -1,0 +1,171 @@
+export type Locale = "en" | "fr";
+
+export type FieldValue = number | boolean | string | null;
+
+export interface TelemetrySnapshot {
+  meta: {
+    source: "simulator" | "official_sdk";
+    connected: boolean;
+    simulated: boolean;
+    stale: boolean;
+    adapter_status: string;
+  };
+  header: { sequence: number; game_time_unix_ms: number };
+  game: { state: string; menu_open: boolean; game_mode: string };
+  vehicle: {
+    state: {
+      name: string;
+      class_name: string;
+      manufacturer: string;
+      type: string;
+      lights_enabled: boolean;
+      health: number | null;
+      shields: { level: number; faces: number[] } | null;
+      flight: {
+        state: { is_landed: boolean; gear: string | null; vtol: string | null };
+        settings: { ifcs_coupled: { enabled: boolean; active: boolean } };
+        instruments: {
+          speed: number;
+          hydrogen_fuel: number;
+          quantum_fuel: number | null;
+          altitude: number | null;
+          radar_altitude: number;
+          vertical_speed_indicator: number;
+          atmospheric_density: number;
+          heading: number;
+        };
+      } | null;
+    };
+  } | null;
+  actor: {
+    vitals: {
+      health: { current: number; max: number };
+      oxygen: { current: number; max: number };
+      hunger: { current: number; max: number };
+      thirst: { current: number; max: number };
+      body_temperature: { current: number; max: number };
+      heart_rate: number;
+    };
+  } | null;
+}
+
+export interface FieldDescriptor {
+  path: string;
+  ty: string;
+  unit: string | null;
+  description: string;
+  simulated: boolean;
+}
+
+export interface Workflow {
+  id: string;
+  name: string;
+  description: string;
+  format: number;
+  enabled: boolean;
+  category: string;
+  priority: number;
+  execution_mode: "onEnter" | "onExit" | "whileTrue" | "onEvent" | "once" | "manual";
+  cooldown_ms: number;
+  while_interval_ms: number | null;
+  hysteresis: { band: number } | null;
+  trigger: Trigger;
+  conditions: ConditionNode;
+  actions: ActionSpec[];
+  on_exit_actions: ActionSpec[];
+}
+
+export type Trigger =
+  | { type: "telemetryChange"; field?: string | null }
+  | { type: "gameStateChange" }
+  | { type: "threshold"; field: string }
+  | { type: "timer"; interval_ms: number }
+  | { type: "manual" }
+  | { type: "virtualButton"; id: string }
+  | { type: "connect" }
+  | { type: "disconnect" }
+  | { type: "voice" }
+  | { type: "hotasButton" }
+  | { type: "keyboardShortcut" }
+  | { type: "apiEvent" };
+
+export type ConditionNode =
+  | { kind: "group"; op: "and" | "or"; children: ConditionNode[] }
+  | { kind: "not"; child: ConditionNode }
+  | { kind: "compare"; field: string; op: "eq" | "neq" | "gt" | "lt" | "gte" | "lte"; value: unknown }
+  | { kind: "inList"; field: string; values: unknown[] }
+  | { kind: "changed"; field: string };
+
+export interface ActionSpec {
+  id: string;
+  kind: string;
+  delay_ms: number;
+  params: Record<string, unknown>;
+}
+
+export interface LogEntry {
+  id: string;
+  ts: number;
+  workflow_id: string | null;
+  workflow_name: string | null;
+  event: string;
+  detail: string;
+  ok: boolean;
+}
+
+export interface Notice {
+  id: string;
+  ts: number;
+  level: string;
+  title: string;
+  body: string;
+  source: string;
+}
+
+export interface RgbDevice {
+  id: string;
+  name: string;
+  kind: string;
+  implemented: boolean;
+  stubReason?: string | null;
+  stub_reason?: string | null;
+  zones: string[];
+  current: {
+    kind: string;
+    color: string;
+    brightness: number;
+    speedMs?: number;
+    speed_ms?: number;
+  };
+}
+
+export interface ModuleInfo {
+  id: string;
+  kind: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  status: string;
+  implemented: boolean;
+  capabilities: { id: string; kind: string; implemented: boolean }[];
+}
+
+export interface DashboardWidget {
+  id: string;
+  type: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  title: string;
+  text?: string;
+  workflowId?: string;
+}
+
+export interface Dashboard {
+  id: string;
+  name: string;
+  cols: number;
+  rowHeight: number;
+  widgets: DashboardWidget[];
+}

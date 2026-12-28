@@ -1,0 +1,131 @@
+use starcore_core::modules::{Capability, ModuleInfo, ModuleKind, ModuleLifecycle, ModuleStatus};
+
+pub struct StaticModule {
+    info: ModuleInfo,
+}
+
+impl StaticModule {
+    pub fn new(info: ModuleInfo) -> Self {
+        Self { info }
+    }
+}
+
+impl ModuleLifecycle for StaticModule {
+    fn info(&self) -> ModuleInfo {
+        self.info.clone()
+    }
+}
+
+pub fn builtin_modules() -> Vec<StaticModule> {
+    vec![
+        StaticModule::new(ModuleInfo {
+            id: "telemetry".into(),
+            kind: ModuleKind::Telemetry,
+            name: "Telemetry".into(),
+            description: "Simulator adapter implemented. Official SDK adapter is a labeled stub.".into(),
+            enabled: true,
+            status: ModuleStatus::Running,
+            implemented: true,
+            capabilities: vec![
+                cap("telemetry.simulator", "adapter", true),
+                cap("telemetry.official_sdk", "adapter", false),
+            ],
+        }),
+        StaticModule::new(ModuleInfo {
+            id: "workflows".into(),
+            kind: ModuleKind::Workflows,
+            name: "Workflows".into(),
+            description: "Trigger / nested AND-OR conditions / actions engine.".into(),
+            enabled: true,
+            status: ModuleStatus::Running,
+            implemented: true,
+            capabilities: vec![
+                cap("workflow.engine", "runtime", true),
+                cap("workflow.studio", "ui", true),
+            ],
+        }),
+        StaticModule::new(ModuleInfo {
+            id: "lighting".into(),
+            kind: ModuleKind::Lighting,
+            name: "Lighting".into(),
+            description: "Virtual RGB devices with preview and priority restore.".into(),
+            enabled: true,
+            status: ModuleStatus::Running,
+            implemented: true,
+            capabilities: vec![
+                cap("rgb.virtual", "adapter", true),
+                cap("rgb.openrgb", "adapter", false),
+                cap("rgb.wled", "adapter", false),
+                cap("rgb.virpil", "adapter", false),
+            ],
+        }),
+        StaticModule::new(ModuleInfo {
+            id: "cockpit".into(),
+            kind: ModuleKind::Cockpit,
+            name: "Cockpit Studio".into(),
+            description: "Local dashboard over HTTP + WebSocket.".into(),
+            enabled: true,
+            status: ModuleStatus::Running,
+            implemented: true,
+            capabilities: vec![cap("dashboard.remote", "server", true)],
+        }),
+        StaticModule::new(ModuleInfo {
+            id: "persistence".into(),
+            kind: ModuleKind::Persistence,
+            name: "Persistence".into(),
+            description: "SQLite config, workflows, dashboards, execution log.".into(),
+            enabled: true,
+            status: ModuleStatus::Running,
+            implemented: true,
+            capabilities: vec![cap("store.sqlite", "storage", true)],
+        }),
+        StaticModule::new(ModuleInfo {
+            id: "voice".into(),
+            kind: ModuleKind::Voice,
+            name: "Voice Assistant (JARVIS)".into(),
+            description: "Not implemented. Local ASR/TTS is out of MVP scope.".into(),
+            enabled: false,
+            status: ModuleStatus::Stub,
+            implemented: false,
+            capabilities: vec![
+                cap("voice.asr", "input", false),
+                cap("voice.tts", "output", false),
+            ],
+        }),
+        StaticModule::new(ModuleInfo {
+            id: "input".into(),
+            kind: ModuleKind::Input,
+            name: "Input Studio".into(),
+            description: "Not implemented. HOTAS / HOSAS / keyboard capture is out of MVP scope.".into(),
+            enabled: false,
+            status: ModuleStatus::Stub,
+            implemented: false,
+            capabilities: vec![
+                cap("input.hotas", "hardware", false),
+                cap("input.keyboard", "hardware", false),
+            ],
+        }),
+        StaticModule::new(ModuleInfo {
+            id: "sdk".into(),
+            kind: ModuleKind::Sdk,
+            name: "Star Citizen SDK".into(),
+            description: "Not implemented. Would connect to GameTelemetryService on localhost:2942.".into(),
+            enabled: false,
+            status: ModuleStatus::Stub,
+            implemented: false,
+            capabilities: vec![
+                cap("sdk.telemetry_stream", "grpc", false),
+                cap("sdk.trigger_game_action", "grpc", false),
+                cap("sdk.list_triggerable_actions", "grpc", false),
+            ],
+        }),
+    ]
+}
+
+fn cap(id: &str, kind: &str, implemented: bool) -> Capability {
+    Capability {
+        id: id.into(),
+        kind: kind.into(),
+        implemented,
+    }
+}

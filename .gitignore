@@ -1,0 +1,15 @@
+/target
+/node_modules
+/apps/web/dist
+/apps/web/node_modules
+/data/*.db
+/data/*.db-*
+.DS_Store
+*.log
+.pnpm-store
+.idea
+.vscode
+apps/desktop/src-tauri/target
+# Never commit secrets
+.env
+.env.*

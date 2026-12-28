@@ -1,0 +1,68 @@
+import type { Dashboard, Workflow } from "./types";
+
+async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(init?.headers ?? {}),
+    },
+  });
+  if (!res.ok) {
+    let msg = res.statusText;
+    try {
+      const body = (await res.json()) as { error?: string };
+      if (body.error) msg = body.error;
+    } catch {
+      /* ignore */
+    }
+    throw new Error(msg);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  health: () => req("/api/health"),
+  modules: () => req("/api/modules"),
+  telemetry: () => req("/api/telemetry"),
+  catalog: () => req("/api/telemetry/catalog"),
+  patchSim: (fields: Record<string, unknown>) =>
+    req("/api/telemetry/sim", { method: "PATCH", body: JSON.stringify({ fields }) }),
+  setAdapter: (kind: string) =>
+    req("/api/telemetry/adapter", { method: "POST", body: JSON.stringify({ kind }) }),
+  workflows: () => req<Workflow[]>("/api/workflows"),
+  saveWorkflow: (wf: Workflow) =>
+    req<Workflow>("/api/workflows", { method: "PUT", body: JSON.stringify(wf) }),
+  deleteWorkflow: (id: string) =>
+    req(`/api/workflows/${id}`, { method: "DELETE" }),
+  duplicateWorkflow: (id: string) =>
+    req<Workflow>(`/api/workflows/${id}/duplicate`, { method: "POST" }),
+  enableWorkflow: (id: string, enabled: boolean) =>
+    req<Workflow>(`/api/workflows/${id}/enable`, {
+      method: "POST",
+      body: JSON.stringify({ enabled }),
+    }),
+  testWorkflow: (id: string) =>
+    req(`/api/workflows/${id}/test`, { method: "POST" }),
+  seedFuel: () => req<Workflow>("/api/workflows/seed-fuel", { method: "POST" }),
+  importWorkflow: (wf: Workflow) =>
+    req<Workflow>("/api/workflows/import", { method: "POST", body: JSON.stringify(wf) }),
+  log: () => req<{ entries: unknown[] }>("/api/log"),
+  clearLog: () => req("/api/log", { method: "DELETE" }),
+  lighting: () => req("/api/lighting"),
+  previewLighting: (body: Record<string, unknown>) =>
+    req("/api/lighting/preview", { method: "POST", body: JSON.stringify(body) }),
+  resetLighting: () => req("/api/lighting/reset", { method: "POST" }),
+  dashboard: (id: string) => req<Dashboard>(`/api/dashboards/${id}`),
+  saveDashboard: (id: string, dash: Dashboard) =>
+    req<Dashboard>(`/api/dashboards/${id}`, { method: "PUT", body: JSON.stringify(dash) }),
+  settings: () => req<Record<string, unknown>>("/api/settings"),
+  saveSettings: (s: Record<string, unknown>) =>
+    req("/api/settings", { method: "PUT", body: JSON.stringify(s) }),
+  devices: () => req("/api/devices"),
+  profiles: () => req("/api/profiles"),
+  saveProfiles: (p: unknown) =>
+    req("/api/profiles", { method: "PUT", body: JSON.stringify(p) }),
+  dashboardButton: (workflowId: string) =>
+    req("/api/dashboard/button", { method: "POST", body: JSON.stringify({ workflowId }) }),
+};

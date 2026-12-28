@@ -1,0 +1,16 @@
+[package]
+name = "starcore-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "StarCore shared types: telemetry model, module registry, event bus, action traits"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+async-trait.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+tracing.workspace = true
+chrono.workspace = true

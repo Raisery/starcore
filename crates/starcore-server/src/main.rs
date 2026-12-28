@@ -1,0 +1,196 @@
+mod adapters;
+mod api;
+mod app;
+mod lighting;
+mod modules;
+mod persist;
+mod seed;
+mod ws;
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::extract::Request;
+use axum::routing::{get, post};
+use axum::Router;
+use starcore_core::events::CoreEvent;
+use starcore_core::modules::ModuleLifecycle;
+use starcore_core::telemetry::TelemetrySource;
+use starcore_engine::WorkflowRuntime;
+use starcore_sim::{OfficialSdkAdapter, Simulator};
+use tokio::net::TcpListener;
+use tower_http::cors::{Any, CorsLayer};
+use tower_http::services::{ServeDir, ServeFile};
+use tower_http::trace::TraceLayer;
+use tracing_subscriber::EnvFilter;
+
+use crate::adapters::{AudioAdapter, DashboardAdapter, GameActionStub, NotifyAdapter, VoiceStub};
+use crate::app::AppState;
+use crate::lighting::VirtualRgb;
+use crate::persist::Store;
+
+#[tokio::main]
+async fn main() {
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
+        .init();
+
+    let data_dir = std::env::var("STARCORE_DATA_DIR").unwrap_or_else(|_| "data".into());
+    let db_path = PathBuf::from(&data_dir).join("starcore.db");
+    let store = Arc::new(Store::open(&db_path).expect("open sqlite"));
+
+    let bus = starcore_core::events::EventBus::new();
+    let sim = Arc::new(Simulator::new());
+    let sdk = Arc::new(OfficialSdkAdapter);
+    let lighting = Arc::new(VirtualRgb::new(bus.clone()));
+
+    let executors: Vec<Arc<dyn starcore_core::actions::ActionExecutor>> = vec![
+        lighting.clone(),
+        Arc::new(NotifyAdapter::new(bus.clone())),
+        Arc::new(AudioAdapter::new(bus.clone())),
+        Arc::new(VoiceStub),
+        Arc::new(GameActionStub),
+        Arc::new(DashboardAdapter::new(bus.clone())),
+    ];
+    let engine = Arc::new(WorkflowRuntime::new(bus.clone(), executors));
+
+    let mut workflows = store.list_workflows().unwrap_or_default();
+    if workflows.is_empty() {
+        let seed = seed::critical_fuel_warning();
+        let _ = store.save_workflow(&seed);
+        workflows.push(seed);
+    }
+    engine.replace_all(workflows).await;
+
+    if store.get_dashboard("main").ok().flatten().is_none() {
+        let _ = store.save_dashboard("main", &seed::default_dashboard());
+    }
+    if store.get_kv("settings").ok().flatten().is_none() {
+        let _ = store.set_kv("settings", &seed::default_settings().to_string());
+    }
+
+    let registry = Arc::new(starcore_core::modules::ModuleRegistry::new());
+    for m in modules::builtin_modules() {
+        registry.register(Arc::new(m) as Arc<dyn ModuleLifecycle>).await;
+    }
+
+    let state = Arc::new(AppState {
+        bus: bus.clone(),
+        store: store.clone(),
+        sim: sim.clone(),
+        sdk,
+        active_source: tokio::sync::RwLock::new(TelemetrySource::Simulator),
+        engine: engine.clone(),
+        lighting,
+        modules: registry,
+    });
+
+    {
+        let store = store.clone();
+        let mut rx = bus.subscribe();
+        tokio::spawn(async move {
+            while let Ok(ev) = rx.recv().await {
+                if let CoreEvent::WorkflowLog { entry } = ev {
+                    let _ = store.append_log(&entry);
+                }
+            }
+        });
+    }
+
+    {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_millis(500));
+            loop {
+                interval.tick().await;
+                if *state.active_source.read().await != TelemetrySource::Simulator {
+                    continue;
+                }
+                let mut snap = state.sim.snapshot();
+                if !snap.meta.connected {
+                    continue;
+                }
+                snap.header.sequence = snap.header.sequence.saturating_add(1);
+                snap.header.game_time_unix_ms = chrono::Utc::now().timestamp_millis();
+                state.sim.replace(snap.clone());
+                state.bus.publish(CoreEvent::Telemetry { snapshot: snap });
+            }
+        });
+    }
+
+    let api = Router::new()
+        .route("/api/health", get(api::health))
+        .route("/api/modules", get(api::get_modules))
+        .route("/api/telemetry", get(api::get_telemetry))
+        .route("/api/telemetry/catalog", get(api::get_catalog))
+        .route("/api/telemetry/sim", axum::routing::patch(api::patch_sim))
+        .route("/api/telemetry/adapter", post(api::set_adapter))
+        .route("/api/workflows", get(api::list_workflows).put(api::put_workflow).post(api::put_workflow))
+        .route("/api/workflows/import", post(api::import_workflow))
+        .route("/api/workflows/seed-fuel", post(api::seed_fuel))
+        .route(
+            "/api/workflows/:id",
+            get(api::get_workflow).delete(api::delete_workflow),
+        )
+        .route("/api/workflows/:id/duplicate", post(api::duplicate_workflow))
+        .route("/api/workflows/:id/enable", post(api::enable_workflow))
+        .route("/api/workflows/:id/test", post(api::test_workflow))
+        .route("/api/log", get(api::get_log).delete(api::clear_log))
+        .route("/api/lighting", get(api::get_lighting))
+        .route("/api/lighting/preview", post(api::preview_lighting))
+        .route("/api/lighting/reset", post(api::reset_lighting))
+        .route("/api/dashboards/:id", get(api::get_dashboard).put(api::put_dashboard))
+        .route("/api/settings", get(api::get_settings).put(api::put_settings))
+        .route("/api/devices", get(api::get_devices))
+        .route("/api/profiles", get(api::get_profiles).put(api::put_profiles))
+        .route("/api/dashboard/button", post(api::dashboard_button))
+        .route("/ws", get(ws::ws_handler));
+
+    let mut app = Router::new()
+        .merge(api)
+        .layer(
+            CorsLayer::new()
+                .allow_origin(Any)
+                .allow_methods(Any)
+                .allow_headers(Any),
+        )
+        .layer(TraceLayer::new_for_http())
+        .with_state(state);
+
+    let web_dist = std::env::var("STARCORE_WEB_DIST").unwrap_or_else(|_| "apps/web/dist".into());
+    let dist = PathBuf::from(&web_dist);
+    if dist.join("index.html").exists() {
+        let index = dist.join("index.html");
+        let static_service = ServeDir::new(&dist)
+            .append_index_html_on_directories(true)
+            .not_found_service(ServeFile::new(index));
+        app = app.fallback_service(static_service);
+        tracing::info!("serving UI from {}", dist.display());
+    } else {
+        app = app.fallback(|| async {
+            axum::response::Html(
+                "<html><body style='background:#070b12;color:#e8f4ff;font-family:sans-serif;padding:2rem'>
+                <h1>StarCore core is running</h1>
+                <p>Web UI is not built yet. From the repo root:</p>
+                <pre>pnpm install\npnpm --filter @starcore/web dev</pre>
+                <p>API health: <a href='/api/health'>/api/health</a></p>
+                </body></html>",
+            )
+        });
+        tracing::info!("web dist not found; API-only mode");
+    }
+
+    let addr: SocketAddr = std::env::var("STARCORE_BIND")
+        .unwrap_or_else(|_| "127.0.0.1:8787".into())
+        .parse()
+        .expect("STARCORE_BIND");
+    tracing::info!("StarCore listening on http://{addr}");
+    let listener = TcpListener::bind(addr).await.expect("bind");
+    axum::serve(listener, app).await.expect("server");
+}
+
+// Silence unused import if fallback types shift.
+#[allow(dead_code)]
+fn _req(_: Request) {}
