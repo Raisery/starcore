@@ -48,15 +48,17 @@ pub fn builtin_modules() -> Vec<StaticModule> {
             id: "lighting".into(),
             kind: ModuleKind::Lighting,
             name: "Lighting".into(),
-            description: "Virtual RGB devices with preview and priority restore.".into(),
+            description: "Virtual RGB plus OpenRGB SDK and WLED HTTP adapters. Priority restore, no duplicate frames."
+                .into(),
             enabled: true,
             status: ModuleStatus::Running,
             implemented: true,
             capabilities: vec![
                 cap("rgb.virtual", "adapter", true),
-                cap("rgb.openrgb", "adapter", false),
-                cap("rgb.wled", "adapter", false),
+                cap("rgb.openrgb", "adapter", true),
+                cap("rgb.wled", "adapter", true),
                 cap("rgb.virpil", "adapter", false),
+                cap("rgb.windows_dynamic_lighting", "adapter", false),
             ],
         }),
         StaticModule::new(ModuleInfo {
@@ -87,10 +89,7 @@ pub fn builtin_modules() -> Vec<StaticModule> {
             enabled: false,
             status: ModuleStatus::Stub,
             implemented: false,
-            capabilities: vec![
-                cap("voice.asr", "input", false),
-                cap("voice.tts", "output", false),
-            ],
+            capabilities: vec![cap("voice.asr", "input", false), cap("voice.tts", "output", false)],
         }),
         StaticModule::new(ModuleInfo {
             id: "input".into(),
@@ -109,7 +108,9 @@ pub fn builtin_modules() -> Vec<StaticModule> {
             id: "sdk".into(),
             kind: ModuleKind::Sdk,
             name: "Star Citizen SDK".into(),
-            description: "GameTelemetryService on 127.0.0.1:2942 (Telemetry API 5.0.4). Game actions require player intent.".into(),
+            description:
+                "GameTelemetryService on 127.0.0.1:2942 (Telemetry API 5.0.4). Game actions require player intent."
+                    .into(),
             enabled: true,
             status: ModuleStatus::Running,
             implemented: true,

@@ -27,7 +27,7 @@ use tower_http::trace::TraceLayer;
 
 use crate::adapters::{AudioAdapter, DashboardAdapter, GameActionExecutor, NotifyAdapter, VoiceStub};
 use crate::app::AppState;
-use crate::lighting::VirtualRgb;
+use crate::lighting::LightingEngine;
 use crate::persist::Store;
 
 /// Listen address and data directory for the local HTTP + WebSocket core.
@@ -101,7 +101,7 @@ pub async fn serve_notifying(
     let bus = starcore_core::events::EventBus::new();
     let sim = Arc::new(Simulator::new());
     let sdk = Arc::new(SdkTelemetryAdapter::new());
-    let lighting = Arc::new(VirtualRgb::new(bus.clone()));
+    let lighting = Arc::new(LightingEngine::new(bus.clone()));
 
     let executors: Vec<Arc<dyn starcore_core::actions::ActionExecutor>> = vec![
         lighting.clone(),
@@ -127,6 +127,15 @@ pub async fn serve_notifying(
     if store.get_kv("settings").ok().flatten().is_none() {
         let _ = store.set_kv("settings", &seed::default_settings().to_string());
     }
+    let lighting_cfg = store
+        .get_kv("settings")
+        .ok()
+        .flatten()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .map(|v| crate::lighting::LightingConfig::from_json(&v))
+        .unwrap_or_default();
+    lighting.configure(&lighting_cfg);
+    lighting.discover().await;
 
     let registry = Arc::new(starcore_core::modules::ModuleRegistry::new());
     for m in modules::builtin_modules() {
@@ -140,7 +149,7 @@ pub async fn serve_notifying(
         sdk,
         active_source: tokio::sync::RwLock::new(TelemetrySource::Simulator),
         engine: engine.clone(),
-        lighting,
+        lighting: lighting.clone(),
         modules: registry,
     });
 
@@ -173,6 +182,17 @@ pub async fn serve_notifying(
                 snap.header.game_time_unix_ms = chrono::Utc::now().timestamp_millis();
                 state.sim.replace(snap.clone());
                 state.bus.publish(CoreEvent::Telemetry { snapshot: snap });
+            }
+        });
+    }
+
+    {
+        let lighting = lighting.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_millis(80));
+            loop {
+                interval.tick().await;
+                lighting.tick_effects().await;
             }
         });
     }
@@ -225,6 +245,7 @@ pub async fn serve_notifying(
         .route("/api/lighting", get(api::get_lighting))
         .route("/api/lighting/preview", post(api::preview_lighting))
         .route("/api/lighting/reset", post(api::reset_lighting))
+        .route("/api/lighting/discover", post(api::discover_lighting))
         .route("/api/dashboards/:id", get(api::get_dashboard).put(api::put_dashboard))
         .route("/api/settings", get(api::get_settings).put(api::put_settings))
         .route("/api/devices", get(api::get_devices))

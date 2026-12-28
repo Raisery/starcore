@@ -15,10 +15,10 @@ use starcore_engine::Workflow;
 use uuid::Uuid;
 
 use crate::app::AppState;
-use starcore_core::actions::ActionExecutor;
-use crate::lighting::{AppliedEffect, EffectKind};
+use crate::lighting::{AppliedEffect, EffectKind, LightingConfig};
 use crate::persist::new_id;
 use crate::seed::critical_fuel_warning;
+use starcore_core::actions::ActionExecutor;
 
 type ApiResult<T> = Result<T, ApiError>;
 
@@ -68,10 +68,7 @@ pub struct SimPatchBody {
     pub fields: BTreeMap<String, Value>,
 }
 
-pub async fn patch_sim(
-    State(state): State<Arc<AppState>>,
-    Json(body): Json<SimPatchBody>,
-) -> ApiResult<Json<Value>> {
+pub async fn patch_sim(State(state): State<Arc<AppState>>, Json(body): Json<SimPatchBody>) -> ApiResult<Json<Value>> {
     let source = *state.active_source.read().await;
     if source != TelemetrySource::Simulator {
         return Err(CoreError::NotImplemented("switch to the simulator to patch telemetry".into()).into());
@@ -90,10 +87,7 @@ pub struct AdapterBody {
     pub kind: String,
 }
 
-pub async fn set_adapter(
-    State(state): State<Arc<AppState>>,
-    Json(body): Json<AdapterBody>,
-) -> ApiResult<Json<Value>> {
+pub async fn set_adapter(State(state): State<Arc<AppState>>, Json(body): Json<AdapterBody>) -> ApiResult<Json<Value>> {
     let source = match body.kind.as_str() {
         "simulator" => TelemetrySource::Simulator,
         "official_sdk" => TelemetrySource::OfficialSdk,
@@ -179,10 +173,7 @@ pub async fn list_workflows(State(state): State<Arc<AppState>>) -> impl IntoResp
     Json(state.engine.list().await)
 }
 
-pub async fn get_workflow(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-) -> ApiResult<Json<Workflow>> {
+pub async fn get_workflow(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> ApiResult<Json<Workflow>> {
     state
         .engine
         .get(&id)
@@ -205,10 +196,7 @@ pub async fn put_workflow(
     Ok(Json(wf))
 }
 
-pub async fn delete_workflow(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-) -> ApiResult<Json<Value>> {
+pub async fn delete_workflow(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     state.store.delete_workflow(&id)?;
     state.engine.remove(&id).await;
     state.bus.publish(CoreEvent::WorkflowsChanged);
@@ -255,15 +243,9 @@ pub async fn enable_workflow(
     Ok(Json(wf))
 }
 
-pub async fn test_workflow(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-) -> ApiResult<Json<Value>> {
+pub async fn test_workflow(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     let snap = state.snapshot().await;
-    let out = state
-        .engine
-        .run_manual(&id, snap, ExecSource::PlayerIntent)
-        .await?;
+    let out = state.engine.run_manual(&id, snap, ExecSource::PlayerIntent).await?;
     Ok(Json(json!({ "outcomes": out })))
 }
 
@@ -294,10 +276,7 @@ pub struct LogQuery {
     pub limit: Option<usize>,
 }
 
-pub async fn get_log(
-    State(state): State<Arc<AppState>>,
-    Query(q): Query<LogQuery>,
-) -> ApiResult<Json<Value>> {
+pub async fn get_log(State(state): State<Arc<AppState>>, Query(q): Query<LogQuery>) -> ApiResult<Json<Value>> {
     let entries = state.store.list_log(q.limit.unwrap_or(100))?;
     Ok(Json(json!({ "entries": entries })))
 }
@@ -315,6 +294,7 @@ pub async fn get_lighting(State(state): State<Arc<AppState>>) -> impl IntoRespon
 #[serde(rename_all = "camelCase")]
 pub struct PreviewBody {
     pub device_id: String,
+    pub zone: Option<String>,
     pub color: Option<String>,
     pub effect: Option<String>,
     pub brightness: Option<f32>,
@@ -327,30 +307,38 @@ pub async fn preview_lighting(
     let kind = match body.effect.as_deref().unwrap_or("static") {
         "pulse" => EffectKind::Pulse,
         "blink" => EffectKind::Blink,
+        "gradient" => EffectKind::Gradient,
         "off" => EffectKind::Off,
         _ => EffectKind::Static,
     };
-    state.lighting.preview(
-        &body.device_id,
-        AppliedEffect {
-            kind,
-            color: body.color.unwrap_or_else(|| "#22d3ee".into()),
-            brightness: body.brightness.unwrap_or(1.0),
-            speed_ms: 700,
-        },
-    )?;
-    Ok(Json(json!({ "devices": state.lighting.snapshot() })))
+    state
+        .lighting
+        .preview(
+            &body.device_id,
+            body.zone.as_deref(),
+            AppliedEffect {
+                kind,
+                color: body.color.unwrap_or_else(|| "#22d3ee".into()),
+                brightness: body.brightness.unwrap_or(1.0),
+                speed_ms: 700,
+            },
+        )
+        .await?;
+    Ok(Json(json!(state.lighting.snapshot())))
 }
 
 pub async fn reset_lighting(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    state.lighting.restore_idle();
+    state.lighting.restore_idle().await;
     Json(state.lighting.snapshot())
 }
 
-pub async fn get_dashboard(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-) -> ApiResult<Json<Value>> {
+pub async fn discover_lighting(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    state.lighting.configure(&state.lighting_config());
+    state.lighting.discover().await;
+    Json(state.lighting.snapshot())
+}
+
+pub async fn get_dashboard(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     let dash = state
         .store
         .get_dashboard(&id)?
@@ -385,17 +373,32 @@ pub async fn get_settings(State(state): State<Arc<AppState>>) -> ApiResult<Json<
     Ok(Json(v))
 }
 
-pub async fn put_settings(
-    State(state): State<Arc<AppState>>,
-    Json(body): Json<Value>,
-) -> ApiResult<Json<Value>> {
+pub async fn put_settings(State(state): State<Arc<AppState>>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     // pword is stored as-is (Game Telemetry Passphrase). Never logged.
-    state.store.set_kv("settings", &body.to_string())?;
+    let mut merged = state.settings_json();
+    if let Some(obj) = body.as_object() {
+        if let Some(dst) = merged.as_object_mut() {
+            for (k, v) in obj {
+                dst.insert(k.clone(), v.clone());
+            }
+        }
+    } else {
+        merged = body.clone();
+    }
+    let lighting_changed = body.get("openRgbHost").is_some()
+        || body.get("openRgbEnabled").is_some()
+        || body.get("wledHosts").is_some()
+        || body.get("wledEnabled").is_some();
+    state.store.set_kv("settings", &merged.to_string())?;
+    if lighting_changed {
+        state.lighting.configure(&LightingConfig::from_json(&merged));
+        state.lighting.discover().await;
+    }
     if let Some(kind) = body.get("adapter").and_then(|v| v.as_str()) {
         let source = match kind {
             "simulator" => TelemetrySource::Simulator,
             "official_sdk" => TelemetrySource::OfficialSdk,
-            _ => return Ok(Json(body)),
+            _ => return Ok(Json(merged)),
         };
         if *state.active_source.read().await != source {
             state.switch_source(source).await?;
@@ -406,12 +409,14 @@ pub async fn put_settings(
             state.sdk.connect().await?;
         }
     }
-    Ok(Json(body))
+    Ok(Json(merged))
 }
 
 pub async fn get_devices(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let snap = state.lighting.snapshot();
     Json(json!({
-        "rgb": state.lighting.snapshot(),
+        "rgb": snap.devices,
+        "bridges": snap.bridges,
         "input": [
             {"id": "hotas", "name": "HOTAS / HOSAS", "implemented": false, "reason": "Input Studio hardware is not implemented"},
             {"id": "keyboard", "name": "Keyboard shortcuts", "implemented": false, "reason": "Input Studio hardware is not implemented"}
@@ -429,10 +434,7 @@ pub async fn get_profiles(State(state): State<Arc<AppState>>) -> ApiResult<Json<
     Ok(Json(v))
 }
 
-pub async fn put_profiles(
-    State(state): State<Arc<AppState>>,
-    Json(body): Json<Value>,
-) -> ApiResult<Json<Value>> {
+pub async fn put_profiles(State(state): State<Arc<AppState>>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     state.store.set_kv("profiles", &body.to_string())?;
     Ok(Json(body))
 }
@@ -446,19 +448,13 @@ fn default_profiles() -> Value {
     })
 }
 
-pub async fn dashboard_button(
-    State(state): State<Arc<AppState>>,
-    Json(body): Json<Value>,
-) -> ApiResult<Json<Value>> {
+pub async fn dashboard_button(State(state): State<Arc<AppState>>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let id = body
         .get("workflowId")
         .and_then(|v| v.as_str())
         .ok_or_else(|| CoreError::Invalid("workflowId required".into()))?;
     let snap = state.snapshot().await;
-    let out = state
-        .engine
-        .run_manual(id, snap, ExecSource::PlayerIntent)
-        .await?;
+    let out = state.engine.run_manual(id, snap, ExecSource::PlayerIntent).await?;
     Ok(Json(json!({ "outcomes": out })))
 }
 

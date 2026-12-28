@@ -106,8 +106,9 @@ Create/edit the same rule in **Workflow Studio**. Conditions support nested AND/
         |
         v
 [Core event bus] --> [Workflow engine] --> [Action adapters]
-        |                 |                    +-- virtual RGB
-        +--> UI / WS  [execution log]          +-- audio / notify
+        |                 |                    +-- virtual RGB (simulator)
+        +--> UI / WS  [execution log]          +-- OpenRGB SDK / WLED HTTP
+                                               +-- audio / notify
                                                +-- dashboard widgets
 ```
 
@@ -124,7 +125,7 @@ Telemetry field paths follow **Star Citizen SDK 5.0.0 / Telemetry API 5.0.4** (`
 - Telemetry simulator and official SDK client (same `TelemetryAdapter` trait)
 - Workflow engine: nested AND/OR/NOT, comparators, hysteresis, cooldown, OnEnter / OnExit / WhileTrue / OnEvent / Once / Manual, loop guard, interpolation `{{field.path}}`
 - Workflow Studio: create, edit, enable, duplicate, delete, import/export, test
-- Virtual RGB + interactive preview, priority stack, restore on exit, duplicate-command suppression
+- Lighting: virtual RGB (simulator) + OpenRGB SDK + WLED HTTP/JSON, device/zone discovery, priority stack, restore previous effect, skip identical RGB frames
 - Audio (browser Web Audio) + in-app notifications
 - Customizable dashboard (`/dashboard`) over the local HTTP + WebSocket server
 - SQLite persistence (workflows, settings, dashboard, execution log)
@@ -137,9 +138,31 @@ Telemetry field paths follow **Star Citizen SDK 5.0.0 / Telemetry API 5.0.4** (`
 - `GameDebugInfo.vram` / `network` / `server` (optional debug subgroups)
 - Voice Assistant (JARVIS)
 - Input Studio hardware (HOTAS / keyboard capture)
-- OpenRGB, WLED, VIRPIL vendor lighting
+- VIRPIL vendor lighting, Windows Dynamic Lighting
+- OpenRGB/WLED stay disconnected until you point them at StarCore (see below)
 - Remote device pairing / LAN auth
 - Linux Tauri builds need `webkit2gtk-4.1` (not available in this cloud image)
+
+## Point OpenRGB and WLED at StarCore
+
+StarCore is the **client**. It does not embed OpenRGB or flash WLED firmware.
+
+### OpenRGB
+
+1. Install and run [OpenRGB](https://openrgb.org/).
+2. Enable **SDK Server** (Settings → SDK Server). Default listen address is `127.0.0.1:6742` (`ORGB` on a phone keypad).
+3. In StarCore **Lighting Studio**, set **OpenRGB SDK host** to `127.0.0.1:6742` (or `host:6742` if OpenRGB runs on another machine on the LAN).
+4. Click **Save & discover**. Controllers and zones appear as `openrgb:{index}` devices. Workflow `rgb.set` uses that `deviceId` (optional `zone`).
+
+If OpenRGB is not running, the adapter stays implemented but disconnected — virtual devices still work.
+
+### WLED
+
+1. Note the HTTP address of each strip (typically `http://192.168.x.x/`, port 80). HTTPS is not used.
+2. In **Lighting Studio**, put one host per line under **WLED hosts**, e.g. `192.168.1.50` or `http://wled-cockpit.local`.
+3. **Save & discover**. Each box becomes `wled:{host:port}` with segments as zones. StarCore `POST`s `/json/state` (solid / blink / breathe).
+
+Stored in SQLite settings as `openRgbHost` and `wledHosts` (not in `.env`). No password field for these adapters.
 
 ## Tests
 

@@ -132,14 +132,23 @@ export interface Notice {
   source: string;
 }
 
+export interface RgbZone {
+  id: string;
+  name: string;
+  ledCount?: number;
+  led_count?: number;
+}
+
 export interface RgbDevice {
   id: string;
   name: string;
   kind: string;
+  adapter?: string;
+  connected?: boolean;
   implemented: boolean;
   stubReason?: string | null;
   stub_reason?: string | null;
-  zones: string[];
+  zones: Array<string | RgbZone>;
   current: {
     kind: string;
     color: string;
@@ -147,6 +156,23 @@ export interface RgbDevice {
     speedMs?: number;
     speed_ms?: number;
   };
+}
+
+export interface LightingBridge {
+  id: string;
+  name: string;
+  adapter: string;
+  host: string;
+  connected: boolean;
+  implemented: boolean;
+  error?: string | null;
+  deviceCount?: number;
+  device_count?: number;
+}
+
+export interface LightingSnapshot {
+  devices: RgbDevice[];
+  bridges: LightingBridge[];
 }
 
 export interface ModuleInfo {

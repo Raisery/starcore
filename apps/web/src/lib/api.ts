@@ -60,6 +60,7 @@ export const api = {
   previewLighting: (body: Record<string, unknown>) =>
     req("/api/lighting/preview", { method: "POST", body: JSON.stringify(body) }),
   resetLighting: () => req("/api/lighting/reset", { method: "POST" }),
+  discoverLighting: () => req("/api/lighting/discover", { method: "POST" }),
   dashboard: (id: string) => req<Dashboard>(`/api/dashboards/${id}`),
   saveDashboard: (id: string, dash: Dashboard) =>
     req<Dashboard>(`/api/dashboards/${id}`, { method: "PUT", body: JSON.stringify(dash) }),

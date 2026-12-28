@@ -121,6 +121,10 @@ pub fn default_settings() -> serde_json::Value {
         "adapter": "simulator",
         "sdkHost": "127.0.0.1:2942",
         "pword": "",
-        "theme": "night"
+        "theme": "night",
+        "openRgbHost": "127.0.0.1:6742",
+        "openRgbEnabled": true,
+        "wledHosts": [],
+        "wledEnabled": true
     })
 }
