@@ -14,9 +14,11 @@ This MVP is a **real interactive app**: a Rust event core (`Tokio` + `Axum` + `S
 
 ## Requirements
 
-- Rust 1.83+ (Cargo)
+- Rust 1.83+ (Cargo). On Windows, the **MSVC** toolchain (`rustup default stable-msvc`).
 - Node 22+ and [pnpm](https://pnpm.io)
 - A browser (Chrome, Firefox, or Edge)
+
+**No system `protoc` (protobuf compiler).** The official Telemetry API 5.0.4 `.proto` files live in `crates/starcore-sdk/proto`; StarCore vendors the generated Rust in `crates/starcore-sdk/src/generated`. `cargo run -p starcore-server` compiles that code as-is.
 
 ## Install and run
 
@@ -51,6 +53,22 @@ Environment variables:
 | `STARCORE_WEB_DIST` | `apps/web/dist` | Built UI folder |
 
 Do not put secrets in `.env` files for this project. The Game Telemetry passphrase is stored in SQLite as **`pword`**.
+
+### Windows
+
+Same commands in PowerShell or `cmd`. You do **not** need to install the protobuf compiler, set `PROTOC`, or use MSYS/Cygwin for the core.
+
+```powershell
+git clone https://github.com/Raisery/starcore.git
+cd starcore
+cargo run -p starcore-server
+```
+
+If you previously set a `PROTOC` environment variable pointing at a missing binary, you can leave it: the default build does not run `protoc`. Only regenerating bindings after replacing the 5.0.4 `.proto` files needs a compiler, and that path bundles one:
+
+```powershell
+cargo build -p starcore-sdk --features gen-proto
+```
 
 ## Demo: Critical Fuel Warning
 

@@ -5,6 +5,11 @@ edition.workspace = true
 license.workspace = true
 description = "Official Star Citizen Telemetry API 5.0.4 client (GameTelemetryService)"
 
+[features]
+default = []
+# Rewrite src/generated from proto/ using a bundled protoc. No system protobuf compiler required.
+gen-proto = ["dep:tonic-build", "dep:prost-build", "dep:protoc-bin-vendored"]
+
 [dependencies]
 starcore-core.workspace = true
 tokio.workspace = true
@@ -20,9 +25,9 @@ indexmap.workspace = true
 futures-util = "0.3"
 
 [build-dependencies]
-tonic-build = { version = "=0.11.0", features = ["prost"] }
-prost-build = "=0.12.6"
-tempfile.workspace = true
+tonic-build = { version = "=0.11.0", features = ["prost"], optional = true }
+prost-build = { version = "=0.12.6", optional = true }
+protoc-bin-vendored = { version = "=3.1.0", optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["full", "test-util"] }
