@@ -34,11 +34,15 @@ pnpm install
 pnpm --filter @starcore/web dev
 ```
 
-Open [http://127.0.0.1:5173](http://127.0.0.1:5173). Vite proxies `/api` and `/ws` to the core on `127.0.0.1:8787`.
+Open [http://127.0.0.1:5173](http://127.0.0.1:5173) (**not** `http://localhost:5173` — Vite binds IPv4 `127.0.0.1` so it matches Tauri). Vite proxies `/api` and `/ws` to the core on `127.0.0.1:8787`. The core must already be running (`cargo run -p starcore-server`).
 
 ### Desktop app (Windows, recommended)
 
+Use **`pnpm desktop` only**. Do **not** open `:5173` in Chrome while Tauri is starting — Vite’s URL is for the WebView (HMR), not a second browser. The in-process core binds `127.0.0.1:8787` after Vite; a browser hitting Vite first only produces `/api` proxy 503s until the window appears.
+
 Normal use does **not** need a separate `cargo run` of the server. The Tauri process starts the core in-process and keeps it alive in the tray when you close the window.
+
+**Browser-only** (no Tauri): `cargo run -p starcore-server` in one terminal, then `pnpm --filter @starcore/web dev`, then open `http://127.0.0.1:5173`.
 
 ```powershell
 pnpm install

@@ -135,7 +135,14 @@ pub async fn serve_notifying(
         .map(|v| crate::lighting::LightingConfig::from_json(&v))
         .unwrap_or_default();
     lighting.configure(&lighting_cfg);
-    lighting.discover().await;
+    // Discover OpenRGB/WLED in the background. Awaiting here delays :8787 bind
+    // (OpenRGB connect timeout) and makes Vite's /api proxy fail during `pnpm desktop`.
+    {
+        let lighting = lighting.clone();
+        tokio::spawn(async move {
+            lighting.discover().await;
+        });
+    }
 
     let registry = Arc::new(starcore_core::modules::ModuleRegistry::new());
     for m in modules::builtin_modules() {
