@@ -23,11 +23,13 @@
         "width": 1440,
         "height": 900,
         "resizable": true,
-        "visible": true
+        "visible": false,
+        "useHttpsScheme": false,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights --allow-running-insecure-content"
       }
     ],
     "security": {
-      "csp": "default-src 'self' ipc: http://ipc.localhost customprotocol: asset: http://asset.localhost; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:8787 ws://127.0.0.1:8787 http://asset.localhost; img-src 'self' asset: http://asset.localhost data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval' 'unsafe-inline'",
+      "csp": "default-src 'self' ipc: http://ipc.localhost http://tauri.localhost https://tauri.localhost customprotocol: asset: http://asset.localhost http://127.0.0.1:8787 http://127.0.0.1:5173; connect-src 'self' ipc: http://ipc.localhost http://tauri.localhost https://tauri.localhost http://127.0.0.1:8787 ws://127.0.0.1:8787 http://127.0.0.1:5173 ws://127.0.0.1:5173 http://asset.localhost; img-src 'self' asset: http://asset.localhost data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval' 'unsafe-inline'",
       "capabilities": ["default"]
     }
   },

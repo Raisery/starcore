@@ -85,6 +85,16 @@ pub enum ServeError {
 ///
 /// Safe to spawn from a Tauri process: the workflow engine keeps running independently of any window.
 pub async fn serve(opts: ServeOptions) -> Result<(), ServeError> {
+    serve_notifying(opts, None).await
+}
+
+/// Same as [`serve`], and sends the bound address on `ready` after listen succeeds
+/// (before the accept loop). The desktop shell waits on this so the WebView does not
+/// fetch `:8787` before the core is up.
+pub async fn serve_notifying(
+    opts: ServeOptions,
+    ready: Option<tokio::sync::oneshot::Sender<SocketAddr>>,
+) -> Result<(), ServeError> {
     let db_path = opts.data_dir.join("starcore.db");
     let store = Arc::new(Store::open(&db_path).map_err(|e| ServeError::Store(e.to_string()))?);
 
@@ -250,13 +260,20 @@ pub async fn serve(opts: ServeOptions) -> Result<(), ServeError> {
         tracing::info!("web dist not found; API-only mode");
     }
 
-    tracing::info!("StarCore listening on http://{}", opts.bind);
     let listener = TcpListener::bind(opts.bind)
         .await
         .map_err(|source| ServeError::Listen {
             addr: opts.bind,
             source,
         })?;
+    let addr = listener.local_addr().map_err(|source| ServeError::Listen {
+        addr: opts.bind,
+        source,
+    })?;
+    tracing::info!("StarCore listening on http://{addr}");
+    if let Some(tx) = ready {
+        let _ = tx.send(addr);
+    }
     axum::serve(listener, app).await?;
     Ok(())
 }

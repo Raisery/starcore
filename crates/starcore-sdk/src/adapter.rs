@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use starcore_core::error::CoreError;
 use starcore_core::telemetry::{
-    ContractDetails, GameActionResult, TelemetryAdapter, TelemetryPatch, TelemetrySnapshot,
-    TelemetrySource, TriggerableActionInfo,
+    ContractDetails, GameActionResult, TelemetryAdapter, TelemetryPatch, TelemetrySnapshot, TelemetrySource,
+    TriggerableActionInfo,
 };
 use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
@@ -21,9 +21,7 @@ use tonic::{Request, Status};
 
 use crate::map::{empty_sdk_snapshot, map_frame, trigger_status_name};
 use crate::proto::v1::game_telemetry_service_client::GameTelemetryServiceClient;
-use crate::proto::v1::{
-    ListTriggerableActionsRequest, TelemetryStreamRequest, TriggerGameActionRequest,
-};
+use crate::proto::v1::{ListTriggerableActionsRequest, TelemetryStreamRequest, TriggerGameActionRequest};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const RPC_TIMEOUT: Duration = Duration::from_secs(5);
@@ -152,17 +150,12 @@ impl SdkTelemetryAdapter {
 
     fn client(channel: Channel, pword: &str) -> Result<SdkClient, CoreError> {
         let bearer = Bearer::from_pword(pword)?;
-        Ok(GameTelemetryServiceClient::with_interceptor(channel, bearer)
-            .max_decoding_message_size(MAX_MESSAGE_BYTES))
+        Ok(GameTelemetryServiceClient::with_interceptor(channel, bearer).max_decoding_message_size(MAX_MESSAGE_BYTES))
     }
 
     async fn open_channel(host: &str, pword: &str) -> Result<Channel, CoreError> {
         let _ = Bearer::from_pword(pword)?;
-        let uri = if host.starts_with("http://") || host.starts_with("https://") {
-            host.to_string()
-        } else {
-            format!("http://{host}")
-        };
+        let uri = sdk_http_uri(host);
         Endpoint::from_shared(uri)
             .map_err(|e| CoreError::Invalid(format!("invalid SDK host: {e}")))?
             .connect_timeout(CONNECT_TIMEOUT)
@@ -170,6 +163,29 @@ impl SdkTelemetryAdapter {
             .await
             .map_err(|e| CoreError::Message(format!("cannot reach GameTelemetryService: {e}")))
     }
+}
+
+/// GameTelemetryService is documented on IPv4 loopback `127.0.0.1:2942`.
+/// Windows resolves `localhost` to `::1` first; the game does not listen there.
+pub(crate) fn canonicalize_sdk_host(host: &str) -> String {
+    let h = host.trim();
+    let h = h
+        .strip_prefix("http://")
+        .or_else(|| h.strip_prefix("https://"))
+        .unwrap_or(h);
+    let (name, rest) = match h.rsplit_once(':') {
+        Some((n, port)) if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => (n, format!(":{port}")),
+        _ => (h, String::new()),
+    };
+    let name = match name {
+        "localhost" | "[::1]" | "::1" => "127.0.0.1",
+        other => other,
+    };
+    format!("{name}{rest}")
+}
+
+fn sdk_http_uri(host: &str) -> String {
+    format!("http://{}", canonicalize_sdk_host(host))
 }
 
 impl Default for SdkTelemetryAdapter {
@@ -299,9 +315,9 @@ enum StreamEnd {
 fn classify_status(status: Status) -> StreamEnd {
     match status.code() {
         tonic::Code::Unauthenticated => StreamEnd::Unauthenticated,
-        tonic::Code::ResourceExhausted => StreamEnd::Ended(
-            "RESOURCE_EXHAUSTED: Game Telemetry rejected a burst of passphrases; retry shortly".into(),
-        ),
+        tonic::Code::ResourceExhausted => {
+            StreamEnd::Ended("RESOURCE_EXHAUSTED: Game Telemetry rejected a burst of passphrases; retry shortly".into())
+        }
         tonic::Code::Unavailable => StreamEnd::Ended(format!(
             "UNAVAILABLE: Game Telemetry is not ready ({})",
             status.message()

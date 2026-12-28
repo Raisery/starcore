@@ -31,6 +31,15 @@ pnpm desktop
 
 That starts the in-process core on `http://127.0.0.1:8787`, Vite on `http://127.0.0.1:5173`, and the StarCore window. SQLite lives under the app data dir (`%APPDATA%\com.starcore.app`).
 
+The packaged app loads the UI from `http://127.0.0.1:8787` (same origin as the API). Do not keep a separate `cargo run -p starcore-server` on that port.
+
+### Verify core + official SDK (Windows)
+
+1. `pnpm desktop` or run the installed `StarCore.exe`.
+2. Overview should show the simulator **connected** without a separate core terminal. Sidebar is not stuck on “Failed to reach StarCore core”.
+3. Settings → paste Game Telemetry **pword**, host `127.0.0.1:2942` (or `localhost:2942` — StarCore rewrites it to IPv4), switch to official SDK.
+4. With Star Citizen running and Game Telemetry enabled, Overview shows **LIVE** and a moving `header.sequence`. Simulator sliders still work after you switch back.
+
 ### Release installer
 
 ```powershell
@@ -64,12 +73,14 @@ pnpm desktop
 
 ```
 [Tauri process]
-  ├── WebView2  ← apps/web (frontendDist / Vite in dev)
+  ├── WebView2  ← http://127.0.0.1:8787 (release; same origin as API)
+  │                 Vite http://127.0.0.1:5173 in `tauri dev`
   ├── tray      ← hide window, keep engine
   └── starcore_server::serve()  in-process on 127.0.0.1:8787
          ├── workflow engine
          ├── SQLite
-         └── optional static UI for a second-screen browser
+         ├── GameTelemetryService client → 127.0.0.1:2942 (not ::1)
+         └── static UI for the WebView + a second-screen browser
 ```
 
 The shell never talks to Star Citizen. Game telemetry still goes through the official `GameTelemetryService` adapter inside the core (simulator by default).

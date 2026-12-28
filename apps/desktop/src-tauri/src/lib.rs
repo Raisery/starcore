@@ -1,10 +1,13 @@
 use std::path::PathBuf;
+use std::time::Duration;
 
-use starcore_server::{serve, ServeOptions};
+use starcore_server::{serve_notifying, ServeOptions};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Manager, WindowEvent};
 use tracing_subscriber::EnvFilter;
+
+const CORE_URL: &str = "http://127.0.0.1:8787/";
 
 fn show_main(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -35,6 +38,28 @@ fn data_dir(app: &tauri::AppHandle) -> PathBuf {
     }
 }
 
+fn attach_ui_to_core(app: &tauri::AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    // Production: do not stay on the custom protocol (https://tauri.localhost on
+    // Windows). Fetch from that origin to http://127.0.0.1:8787 is mixed content
+    // + Private Network Access in WebView2. Same-origin on the in-process core
+    // avoids both. Dev keeps Vite on :5173 for HMR; the UI then targets :8787.
+    if !cfg!(debug_assertions) {
+        match CORE_URL.parse::<url::Url>() {
+            Ok(url) => {
+                if let Err(e) = window.navigate(url) {
+                    tracing::error!("navigate to core UI: {e}");
+                }
+            }
+            Err(e) => tracing::error!("core URL: {e}"),
+        }
+    }
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
 pub fn run() {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
@@ -57,10 +82,21 @@ pub fn run() {
                 data_dir,
                 web_dist,
             };
+            let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
             tauri::async_runtime::spawn(async move {
-                if let Err(e) = serve(opts).await {
+                if let Err(e) = serve_notifying(opts, Some(ready_tx)).await {
                     tracing::error!("StarCore core stopped: {e}");
                 }
+            });
+
+            let attach = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                match tokio::time::timeout(Duration::from_secs(15), ready_rx).await {
+                    Ok(Ok(addr)) => tracing::info!("core ready at http://{addr}"),
+                    Ok(Err(_)) => tracing::warn!("core dropped before bind; UI will still try {CORE_URL}"),
+                    Err(_) => tracing::warn!("core bind timed out; UI will still try {CORE_URL}"),
+                }
+                attach_ui_to_core(&attach);
             });
 
             let show = MenuItem::with_id(app, "show", "Show StarCore", true, None::<&str>)?;
