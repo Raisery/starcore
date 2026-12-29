@@ -54,7 +54,10 @@ impl FieldValue {
                 if n.fract() == 0.0 && n.abs() < 1e12 {
                     format!("{}", *n as i64)
                 } else {
-                    format!("{n:.4}").trim_end_matches('0').trim_end_matches('.').to_string()
+                    format!("{n:.4}")
+                        .trim_end_matches('0')
+                        .trim_end_matches('.')
+                        .to_string()
                 }
             }
             FieldValue::Bool(b) => b.to_string(),
@@ -129,9 +132,34 @@ pub struct GameDebugInfo {
     pub main_thread_ms: f64,
     pub render_thread_ms: f64,
     pub gpu_ms: Option<f64>,
+    pub vram: Option<VideoMemory>,
+    pub network: Option<NetworkStats>,
+    pub server: Option<ServerPerformance>,
     pub universe_time_unix_ms: i64,
     pub shard_id: Option<String>,
     pub shard_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VideoMemory {
+    pub used_mb: u32,
+    pub budget_mb: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NetworkStats {
+    pub ping_ms: f64,
+    pub packet_loss_percent: f64,
+    pub bits_per_second_in: u32,
+    pub bits_per_second_out: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServerPerformance {
+    pub fps: f64,
+    pub min_frame_time_ms: f64,
+    pub max_frame_time_ms: f64,
+    pub hitch_count: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -348,10 +376,15 @@ pub struct ContractDetails {
     pub contract_id: String,
     pub title: String,
     pub giver_name: String,
-    pub current_objective: Option<String>,
+    pub current_objective: Option<ContractObjective>,
     pub objectives_completed: u32,
     pub objectives_total: u32,
     pub ends_at_unix_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContractObjective {
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -405,7 +438,14 @@ pub struct CountermeasureState {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EventsFrame {
-    pub events: Vec<String>,
+    pub events: Vec<GameEvent>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameEvent {
+    /// Official `GameEventType` enum name.
+    #[serde(rename = "type")]
+    pub event_type: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -552,90 +592,8 @@ fn flatten_json(prefix: &str, value: &Value, out: &mut BTreeMap<String, FieldVal
     }
 }
 
-/// Catalog of official fields StarCore maps.
-/// Paths match Telemetry API 5.0.4. Simulator-writable fields are marked.
-pub fn field_catalog() -> Vec<FieldDescriptor> {
-    vec![
-        desc("header.sequence", FieldType::Number, None, "Frame sequence number", false),
-        desc("header.game_time_unix_ms", FieldType::Number, Some("ms"), "Server-synced game clock (Unix ms)", false),
-        desc("game.state", FieldType::Enum, None, "Official GameState enum name", true),
-        desc("game.menu_open", FieldType::Bool, None, "Pause menu open", true),
-        desc("game.game_mode", FieldType::String, None, "Active game mode id (e.g. SC_Default)", true),
-        desc("game.debug.fps", FieldType::Number, None, "Client FPS (only while Game Telemetry Debug Info is on)", false),
-        desc("vehicle.state.name", FieldType::String, None, "Localized vehicle display name", true),
-        desc("vehicle.state.class_name", FieldType::String, None, "Internal vehicle class name", true),
-        desc("vehicle.state.manufacturer", FieldType::String, None, "Localized manufacturer", true),
-        desc("vehicle.state.type", FieldType::Enum, None, "Official VehicleType enum name", true),
-        desc("vehicle.state.lights_enabled", FieldType::Bool, None, "External lights", true),
-        desc("vehicle.state.health", FieldType::Number, Some("ratio"), "Overall vehicle health 0.0–1.0", true),
-        desc("vehicle.state.shields.level", FieldType::Number, Some("ratio"), "Overall shield level 0.0–1.0", true),
-        desc("vehicle.state.shields.faces.0", FieldType::Number, Some("ratio"), "Shield face Front", true),
-        desc("vehicle.state.shields.faces.1", FieldType::Number, Some("ratio"), "Shield face Back", true),
-        desc("vehicle.state.shields.faces.2", FieldType::Number, Some("ratio"), "Shield face Left", true),
-        desc("vehicle.state.shields.faces.3", FieldType::Number, Some("ratio"), "Shield face Right", true),
-        desc("vehicle.state.flight.state.is_landed", FieldType::Bool, None, "Vehicle resting on a surface", true),
-        desc("vehicle.state.flight.state.gear", FieldType::Enum, None, "Landing gear VehicleComponentDeploymentState", true),
-        desc("vehicle.state.flight.state.vtol", FieldType::Enum, None, "VTOL VehicleComponentDeploymentState", true),
-        desc("vehicle.state.flight.state.transformation", FieldType::Enum, None, "Vehicle transformation VehicleComponentDeploymentState", false),
-        desc("vehicle.state.flight.settings.ifcs_coupled.enabled", FieldType::Bool, None, "IFCS coupled setting available", true),
-        desc("vehicle.state.flight.settings.ifcs_coupled.active", FieldType::Bool, None, "IFCS coupled (active) vs decoupled", true),
-        desc("vehicle.state.flight.settings.ifcs_esp.active", FieldType::Bool, None, "Enhanced Stick Precision", false),
-        desc("vehicle.state.flight.settings.ifcs_g_safe.active", FieldType::Bool, None, "G-Safe", false),
-        desc("vehicle.state.flight.settings.ifcs_cruise_mode.active", FieldType::Bool, None, "Cruise control", false),
-        desc("vehicle.state.flight.settings.ifcs_speed_limiter.active", FieldType::Bool, None, "Speed limiter", false),
-        desc("vehicle.state.flight.settings.ifcs_core.active", FieldType::Bool, None, "IFCS core", false),
-        desc("vehicle.state.flight.settings.ifcs_gravity_compensation.active", FieldType::Bool, None, "Gravity compensation", false),
-        desc("vehicle.state.flight.instruments.speed", FieldType::Number, Some("m/s"), "Current speed", true),
-        desc("vehicle.state.flight.instruments.hydrogen_fuel", FieldType::Number, Some("ratio"), "Hydrogen fuel 0.0–1.0", true),
-        desc("vehicle.state.flight.instruments.quantum_fuel", FieldType::Number, Some("ratio"), "Quantum fuel 0.0–1.0", true),
-        desc("vehicle.state.flight.instruments.altitude", FieldType::Number, Some("m"), "Altitude above sea level (near a planet)", true),
-        desc("vehicle.state.flight.instruments.radar_altitude", FieldType::Number, Some("m"), "Altitude above terrain", true),
-        desc("vehicle.state.flight.instruments.vertical_speed_indicator", FieldType::Number, Some("m/s"), "Climb/descent rate", true),
-        desc("vehicle.state.flight.instruments.atmospheric_density", FieldType::Number, Some("kg/m³"), "Atmospheric density", true),
-        desc("vehicle.state.flight.instruments.heading", FieldType::Number, Some("deg"), "Compass heading 0–360", true),
-        desc("vehicle.state.flight.instruments.boost.engaged", FieldType::Bool, None, "Afterburner engaged", false),
-        desc("vehicle.state.flight.instruments.boost.reserves", FieldType::Number, Some("ratio"), "Afterburner reserves 0.0–1.0", false),
-        desc("vehicle.state.master_mode.mode", FieldType::Enum, None, "VehicleMasterMode enum name", false),
-        desc("vehicle.state.quantum_travel.state", FieldType::Enum, None, "QuantumTravelState enum name", false),
-        desc("actor.vitals.health.current", FieldType::Number, None, "Actor health current", true),
-        desc("actor.vitals.health.max", FieldType::Number, None, "Actor health max", true),
-        desc("actor.vitals.oxygen.current", FieldType::Number, None, "Blood oxygen current", true),
-        desc("actor.vitals.oxygen.max", FieldType::Number, None, "Blood oxygen max", true),
-        desc("actor.vitals.hunger.current", FieldType::Number, None, "Hunger current", true),
-        desc("actor.vitals.thirst.current", FieldType::Number, None, "Thirst current", true),
-        desc("actor.vitals.body_temperature.current", FieldType::Number, Some("°C"), "Core body temperature", true),
-        desc("actor.vitals.heart_rate", FieldType::Number, Some("bpm"), "Heart rate", true),
-        desc("actor.vitals.gravity", FieldType::Number, Some("G"), "Local gravity in G", false),
-        desc("actor.vitals.pressure", FieldType::Number, Some("atm"), "Atmospheric pressure", false),
-        desc("actor.state.locomotion", FieldType::Enum, None, "ActorLocomotionState enum name", false),
-        desc("actor.state.crew_role", FieldType::Enum, None, "ActorCrewRole enum name", false),
-        desc("actor.state.seat_name", FieldType::String, None, "Seat name while seated", false),
-        desc("actor.state.player_name", FieldType::String, None, "Player handle", false),
-        desc("actor.state.uec_balance", FieldType::Number, Some("aUEC"), "United Earth Credits balance", false),
-        desc("weapons.preset_name", FieldType::String, None, "Active weapon preset group name", false),
-        desc("turret.light_amplification", FieldType::Bool, None, "Turret night vision (present when operating a manned turret)", false),
-        desc("force_feedback.gunfire", FieldType::Number, None, "Weapon fire recoil intensity (official docs: force_feedback is not filled yet)", false),
-        desc("force_feedback.stick_shaker", FieldType::Number, None, "Stick shaker intensity (official docs: force_feedback is not filled yet)", false),
-        desc("meta.source", FieldType::Enum, None, "StarCore adapter in use (not an SDK field)", false),
-        desc("meta.connected", FieldType::Bool, None, "Adapter connection flag (not an SDK field)", false),
-        desc("meta.simulated", FieldType::Bool, None, "True when values come from the simulator", false),
-        desc("meta.stale", FieldType::Bool, None, "True when the stream is frozen", false),
-    ]
-}
-
-fn desc(path: &str, ty: FieldType, unit: Option<&str>, description: &str, simulated: bool) -> FieldDescriptor {
-    FieldDescriptor {
-        path: path.into(),
-        ty,
-        unit: unit.map(|u| u.into()),
-        description: description.into(),
-        simulated,
-    }
-}
-
-pub fn is_known_sim_path(path: &str) -> bool {
-    field_catalog().iter().any(|f| f.path == path && f.simulated)
-}
+mod catalog;
+pub use catalog::{field_catalog, field_catalog_for, is_known_sim_path};
 
 pub fn empty_flight_settings() -> VehicleFlightSettings {
     VehicleFlightSettings {

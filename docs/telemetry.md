@@ -20,13 +20,11 @@ Request messages `TelemetryStreamRequest` and `ListTriggerableActionsRequest` ha
 
 Present when the official docs say they are filled (vehicle while seated, actor while a local player exists, weapons while weapon controls are available, etc.). Missing optional groups are **unavailable**, not invented.
 
-Simulator still writes only the original documented subset (fuel, speed, altitude, shields, gear, IFCS coupled, vitals, …). Extra IFCS / weapons / turret / quantum / actor.state fields are live-only.
+Simulator still writes only the original documented subset (fuel, speed, altitude, shields, gear, IFCS coupled, vitals, …). Extra IFCS / weapons / turret / quantum / actor.state / debug / contract fields are live-only.
 
-`force_feedback` is mapped when present (`gunfire`, `stick_shaker`, `angular`, `linear`). Official docs: this group is **not filled yet** by the game.
+Telemetry Explorer lists every documented proto leaf (scalars, enums, bools, and nested `Gauge` / `Availability` / `LocationName` / `AxisFeedback`). Repeated `vehicle.state.shields.faces` uses documented indices 0–3 (Front, Back, Left, Right). `weapons.weapons.N.*`, `weapons.countermeasures.N.*`, `events.events.N.type`, and `actor.state.location.hierarchy.N.*` are generated from the live list length. Optional groups missing in a frame stay **unavailable**, not invented.
 
-Vehicle `annunciators` and `weapons.settings` are mapped from the proto. They are **not** listed as first-class Telemetry Explorer rows.
-
-Not mapped (documented optional subgroups, left unimplemented in the snapshot): `GameDebugInfo.vram`, `GameDebugInfo.network`, `GameDebugInfo.server`.
+`force_feedback` is mapped when present (`gunfire`, `stick_shaker`, `angular`, `linear` axes). Official docs: this group is **not filled yet** by the game.
 
 Tracked contract: `details` is sent once per revision; StarCore latches the last details until the revision changes (documented API behaviour).
 
