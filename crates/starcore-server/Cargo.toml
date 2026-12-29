@@ -26,3 +26,14 @@ futures-util = "0.3"
 tower = "0.5.1"
 hyper-util.workspace = true
 tokio-util.workspace = true
+
+# VPC LED reports are HID Feature packets. hidapi's Linux backends need libudev
+# (not on this CI image). Windows uses the pure-Rust `windows-native` backend.
+[target.'cfg(windows)'.dependencies]
+hidapi = { version = "=2.6.3", default-features = false, features = ["windows-native"] }
+windows-sys = { version = "0.48", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_Devices_HumanInterfaceDevice",
+] }

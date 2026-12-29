@@ -16,17 +16,13 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
     let mut rx = state.bus.subscribe();
 
     let snap = state.snapshot().await;
-    let lighting = state.lighting.snapshot();
+    let lighting = state.lighting.snapshot().devices;
     let hello = json!({
         "type": "hello",
         "telemetry": snap,
         "lighting": lighting,
     });
-    if sender
-        .send(Message::Text(hello.to_string()))
-        .await
-        .is_err()
-    {
+    if sender.send(Message::Text(hello.to_string())).await.is_err() {
         return;
     }
 

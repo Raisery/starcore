@@ -13,10 +13,9 @@ pub use actions::{ActionContext, ActionExecutor, ActionOutcome, ExecSource};
 pub use error::CoreError;
 pub use events::{CoreEvent, EventBus};
 pub use modules::{
-    Capability, ModuleInfo, ModuleKind, ModuleLifecycle, ModuleRegistry, ModuleStatus,
+    ActionSchema, Capability, ModuleInfo, ModuleKind, ModuleLifecycle, ModuleRegistry, ModuleStatus, ParamField,
 };
 pub use telemetry::{
-    FieldDescriptor, FieldType, FieldValue, GameActionResult, TelemetryAdapter, TelemetryPatch,
-    TelemetrySnapshot, TelemetrySource, TriggerableActionInfo, default_flight_settings,
-    empty_flight_settings,
+    default_flight_settings, empty_flight_settings, FieldDescriptor, FieldType, FieldValue, GameActionResult,
+    TelemetryAdapter, TelemetryPatch, TelemetrySnapshot, TelemetrySource, TriggerableActionInfo,
 };

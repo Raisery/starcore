@@ -5,6 +5,8 @@ import { wsUrl } from "@/lib/core";
 import type {
   Dashboard,
   FieldDescriptor,
+  LightingBridge,
+  LightingSnapshot,
   Locale,
   LogEntry,
   ModuleInfo,
@@ -14,6 +16,21 @@ import type {
   Workflow,
 } from "@/lib/types";
 
+function asDevices(raw: unknown): RgbDevice[] {
+  if (Array.isArray(raw)) return raw as RgbDevice[];
+  if (raw && typeof raw === "object" && Array.isArray((raw as LightingSnapshot).devices)) {
+    return (raw as LightingSnapshot).devices;
+  }
+  return [];
+}
+
+function asBridges(raw: unknown): LightingBridge[] {
+  if (raw && typeof raw === "object" && Array.isArray((raw as LightingSnapshot).bridges)) {
+    return (raw as LightingSnapshot).bridges;
+  }
+  return [];
+}
+
 interface AppState {
   locale: Locale;
   connected: boolean;
@@ -22,6 +39,7 @@ interface AppState {
   workflows: Workflow[];
   modules: ModuleInfo[];
   lighting: RgbDevice[];
+  lightingBridges: LightingBridge[];
   log: LogEntry[];
   notices: Notice[];
   dashboard: Dashboard | null;
@@ -32,6 +50,7 @@ interface AppState {
   patchSim: (fields: Record<string, unknown>) => Promise<void>;
   refreshWorkflows: () => Promise<void>;
   refreshLog: () => Promise<void>;
+  refreshLighting: () => Promise<void>;
 }
 
 let ws: WebSocket | null = null;
@@ -45,6 +64,7 @@ export const useApp = create<AppState>((set, get) => ({
   workflows: [],
   modules: [],
   lighting: [],
+  lightingBridges: [],
   log: [],
   notices: [],
   dashboard: null,
@@ -60,7 +80,7 @@ export const useApp = create<AppState>((set, get) => ({
         api.catalog() as Promise<FieldDescriptor[]>,
         api.workflows(),
         api.modules() as Promise<ModuleInfo[]>,
-        api.lighting() as Promise<RgbDevice[]>,
+        api.lighting(),
         api.log(),
         api.dashboard("main"),
       ]);
@@ -73,7 +93,8 @@ export const useApp = create<AppState>((set, get) => ({
         catalog,
         workflows,
         modules,
-        lighting,
+        lighting: asDevices(lighting),
+        lightingBridges: asBridges(lighting),
         log: (log.entries as LogEntry[]) ?? [],
         dashboard,
         error: null,
@@ -101,7 +122,7 @@ export const useApp = create<AppState>((set, get) => ({
         if (msg.type === "hello") {
           set({
             telemetry: msg.telemetry as TelemetrySnapshot,
-            lighting: (msg.lighting as RgbDevice[]) ?? get().lighting,
+            lighting: asDevices(msg.lighting),
             connected: true,
           });
           return;
@@ -112,7 +133,7 @@ export const useApp = create<AppState>((set, get) => ({
           const entry = msg.entry as LogEntry;
           set({ log: [entry, ...get().log].slice(0, 200) });
         } else if (msg.type === "lighting") {
-          set({ lighting: msg.devices as RgbDevice[] });
+          set({ lighting: asDevices(msg.devices ?? msg.lighting) });
         } else if (msg.type === "notification") {
           const notice = msg.notice as Notice;
           const cutoff = Date.now() - 20_000;
@@ -139,5 +160,9 @@ export const useApp = create<AppState>((set, get) => ({
   refreshLog: async () => {
     const log = await api.log();
     set({ log: (log.entries as LogEntry[]) ?? [] });
+  },
+  refreshLighting: async () => {
+    const raw = await api.lighting();
+    set({ lighting: asDevices(raw), lightingBridges: asBridges(raw) });
   },
 }));

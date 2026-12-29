@@ -42,7 +42,7 @@ export function DevicesPage() {
               <li key={d.id} className="flex justify-between">
                 <span>{d.name}</span>
                 <Badge tone={d.implemented ? "green" : "muted"}>
-                  {d.implemented ? "virtual" : t.stub}
+                  {d.implemented ? (d.adapter ?? "virtual") : t.stub}
                 </Badge>
               </li>
             ))}
@@ -112,7 +112,8 @@ export function SettingsPage() {
   const switchAdapter = async (kind: "simulator" | "official_sdk") => {
     setMsg(t.settings.connecting);
     try {
-      await api.saveSettings({ locale, adapter: kind, sdkHost: host, pword, theme: "night" });
+      const current = await api.settings();
+      await api.saveSettings({ ...current, locale, adapter: kind, sdkHost: host, pword, theme: "night" });
       await api.setAdapter(kind);
       setAdapter(kind);
       setMsg("");
@@ -174,7 +175,8 @@ export function SettingsPage() {
       </label>
       <Button
         onClick={async () => {
-          await api.saveSettings({ locale, adapter, sdkHost: host, pword, theme: "night" });
+          const current = await api.settings();
+          await api.saveSettings({ ...current, locale, adapter, sdkHost: host, pword, theme: "night" });
           setMsg("saved");
         }}
       >

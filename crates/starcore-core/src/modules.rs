@@ -31,6 +31,29 @@ pub struct Capability {
     pub implemented: bool,
 }
 
+/// One form control for an action / trigger / condition param.
+/// `control`: device | zone | effect | color | brightness | select | text | number | field | json
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ParamField {
+    pub key: String,
+    pub label: String,
+    pub control: String,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub options: Vec<String>,
+}
+
+/// Schema the Workflow Studio uses to generate a form instead of a JSON textarea.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ActionSchema {
+    pub kind: String,
+    pub label: String,
+    pub module: String,
+    #[serde(default)]
+    pub params: Vec<ParamField>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModuleInfo {
     pub id: String,
@@ -41,6 +64,12 @@ pub struct ModuleInfo {
     pub status: ModuleStatus,
     pub implemented: bool,
     pub capabilities: Vec<Capability>,
+    #[serde(default)]
+    pub action_schemas: Vec<ActionSchema>,
+    #[serde(default)]
+    pub trigger_schemas: Vec<ActionSchema>,
+    #[serde(default)]
+    pub condition_schemas: Vec<ActionSchema>,
 }
 
 pub trait ModuleLifecycle: Send + Sync {

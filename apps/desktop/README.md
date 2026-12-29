@@ -29,7 +29,13 @@ pnpm install
 pnpm desktop
 ```
 
-That starts the in-process core on `http://127.0.0.1:8787`, Vite on `http://127.0.0.1:5173`, and the StarCore window. SQLite lives under the app data dir (`%APPDATA%\com.starcore.app`).
+That starts Vite on **`http://127.0.0.1:5173`** (IPv4, matching `devUrl`), then the in-process core on `http://127.0.0.1:8787`, then the Tauri window with that Vite URL as its **initial** load (no `Webview::navigate`). SQLite lives under the app data dir (`%APPDATA%\com.starcore.app`).
+
+Tauri 2.11.6 does **not** export `core:webview:allow-set-webview-url`. Do not add it to `capabilities/default.json` — `tauri-build` 2.6.3 rejects unknown ACL identifiers and `pnpm desktop` dies with `Permission core:webview:allow-set-webview-url not found`.
+
+Do **not** open `:5173` in Chrome (or any browser) while `pnpm desktop` is starting. Vite prints that URL for the WebView / HMR. Opening it before the core binds used to spam `ECONNREFUSED 127.0.0.1:8787` and, if the proxy error was unhandled, kill Vite so Tauri waited 180s and exited.
+
+**Browser-only** still needs a separate core: `cargo run -p starcore-server`, then `pnpm --filter @starcore/web dev`, then `http://127.0.0.1:5173` (not `localhost`).
 
 The packaged app loads the UI from `http://127.0.0.1:8787` (same origin as the API). Do not keep a separate `cargo run -p starcore-server` on that port.
 
