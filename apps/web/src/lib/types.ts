@@ -2,6 +2,23 @@ export type Locale = "en" | "fr";
 
 export type FieldValue = number | boolean | string | null;
 
+export interface Availability {
+  enabled: boolean;
+  active: boolean;
+}
+
+export interface VehiclePowerState {
+  powerplants: boolean;
+  engines: boolean;
+  weapons: boolean;
+  coolers: boolean;
+  life_support: boolean;
+  gravity_generators: boolean;
+  sensors: boolean;
+  shield_generators: boolean;
+  shield_emitters: boolean;
+}
+
 export interface TelemetrySnapshot {
   meta: {
     source: "simulator" | "official_sdk";
@@ -11,7 +28,7 @@ export interface TelemetrySnapshot {
     adapter_status: string;
   };
   header: { sequence: number; game_time_unix_ms: number };
-  game: { state: string; menu_open: boolean; game_mode: string; debug?: unknown };
+  game: { state: string; menu_open: boolean; game_mode: string; debug?: { fps?: number } };
   vehicle: {
     state: {
       name: string;
@@ -21,9 +38,29 @@ export interface TelemetrySnapshot {
       lights_enabled: boolean;
       health: number | null;
       shields: { level: number; faces: number[] } | null;
+      power?: VehiclePowerState | null;
+      annunciators?: Record<string, string> | null;
+      doors?: { open_state: string; lock_state: string } | null;
+      master_mode?: { mode: string; spooled: boolean } | null;
+      quantum_travel?: {
+        state: string;
+        spool_ratio: number;
+        calibration_ratio: number;
+        destination?: { id: string; display_name: string } | null;
+        eta_seconds?: number | null;
+        remaining_distance_m?: number | null;
+      } | null;
       flight: {
         state: { is_landed: boolean; gear: string | null; vtol: string | null; transformation?: string | null };
-        settings: { ifcs_coupled: { enabled: boolean; active: boolean } };
+        settings: {
+          ifcs_coupled: Availability;
+          ifcs_esp?: Availability;
+          ifcs_g_safe?: Availability;
+          ifcs_cruise_mode?: Availability;
+          ifcs_speed_limiter?: Availability;
+          ifcs_core?: Availability;
+          ifcs_gravity_compensation?: Availability;
+        };
         instruments: {
           speed: number;
           hydrogen_fuel: number;
@@ -33,6 +70,8 @@ export interface TelemetrySnapshot {
           vertical_speed_indicator: number;
           atmospheric_density: number;
           heading: number;
+          g_meter?: { current: number; max: number } | null;
+          boost?: { engaged: boolean; output: number; reserves: number; critical: boolean } | null;
         };
       } | null;
     };
@@ -45,12 +84,46 @@ export interface TelemetrySnapshot {
       thirst: { current: number; max: number };
       body_temperature: { current: number; max: number };
       heart_rate: number;
+      gravity?: number;
+      pressure?: number;
     };
+    state?: {
+      locomotion?: string;
+      crew_role?: string;
+      seat_name?: string;
+      uec_balance?: number;
+      operator_mode?: string | null;
+      player_name?: string;
+      location?: { armistice_zone?: boolean } | null;
+      tracked_contract?: { details?: { title?: string } | null } | null;
+    } | null;
+    environment?: {
+      external_temperature: number;
+      ambient_radiation_rate: number;
+      breathable_atmosphere: boolean;
+    } | null;
   } | null;
-  weapons?: unknown;
+  weapons?: {
+    preset_index?: number;
+    preset_name?: string;
+    weapons?: { name: string; is_powered: boolean; ready_to_fire: boolean; contained_in_preset: boolean }[];
+    countermeasures?: { type: string; amount: number }[];
+  } | null;
   events?: unknown;
   force_feedback?: unknown;
   turret?: unknown;
+}
+
+export interface MfdWidgetDef {
+  id: string;
+  title: string;
+  category: string;
+  description: string;
+  implemented: boolean;
+  stub_reason?: string | null;
+  fields: string[];
+  default_w: number;
+  default_h: number;
 }
 
 export interface TriggerableAction {
@@ -222,6 +295,8 @@ export interface DashboardWidget {
   title: string;
   text?: string;
   workflowId?: string;
+  /** Official TriggerGameAction name — player click only. */
+  actionName?: string;
 }
 
 export interface Dashboard {

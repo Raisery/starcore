@@ -115,6 +115,91 @@ pub fn default_dashboard() -> serde_json::Value {
     })
 }
 
+pub fn flight_preset() -> serde_json::Value {
+    serde_json::json!({
+        "id": "flight",
+        "name": "Flight",
+        "cols": 12,
+        "rowHeight": 88,
+        "widgets": [
+            {"id": "f-fuel", "type": "fuel", "x": 0, "y": 0, "w": 4, "h": 2, "title": "Hydrogen"},
+            {"id": "f-qfuel", "type": "quantumFuel", "x": 4, "y": 0, "w": 4, "h": 2, "title": "Quantum"},
+            {"id": "f-spd", "type": "speed", "x": 8, "y": 0, "w": 4, "h": 2, "title": "Speed"},
+            {"id": "f-alt", "type": "altimeter", "x": 0, "y": 2, "w": 4, "h": 2, "title": "Altitude"},
+            {"id": "f-hdg", "type": "heading", "x": 4, "y": 2, "w": 3, "h": 2, "title": "Heading"},
+            {"id": "f-vsi", "type": "vsi", "x": 7, "y": 2, "w": 3, "h": 2, "title": "VSI"},
+            {"id": "f-gear", "type": "gear", "x": 10, "y": 2, "w": 2, "h": 2, "title": "Gear"},
+            {"id": "f-ifcs", "type": "ifcsPanel", "x": 0, "y": 4, "w": 6, "h": 3, "title": "IFCS"},
+            {"id": "f-qt", "type": "quantumTravel", "x": 6, "y": 4, "w": 6, "h": 3, "title": "Quantum travel"}
+        ]
+    })
+}
+
+pub fn combat_preset() -> serde_json::Value {
+    serde_json::json!({
+        "id": "combat",
+        "name": "Combat",
+        "cols": 12,
+        "rowHeight": 88,
+        "widgets": [
+            {"id": "c-sh", "type": "shields", "x": 0, "y": 0, "w": 6, "h": 4, "title": "Shields"},
+            {"id": "c-pwr", "type": "power", "x": 6, "y": 0, "w": 6, "h": 4, "title": "Power systems"},
+            {"id": "c-wpn", "type": "weapons", "x": 0, "y": 4, "w": 6, "h": 3, "title": "Weapons"},
+            {"id": "c-cm", "type": "countermeasures", "x": 6, "y": 4, "w": 3, "h": 2, "title": "CM"},
+            {"id": "c-hp", "type": "vehicleHealth", "x": 9, "y": 4, "w": 3, "h": 2, "title": "Hull"},
+            {"id": "c-boost", "type": "boost", "x": 6, "y": 6, "w": 3, "h": 2, "title": "Afterburner"},
+            {"id": "c-mm", "type": "masterMode", "x": 9, "y": 6, "w": 3, "h": 2, "title": "Master mode"},
+            {"id": "c-tri", "type": "powerTriangle", "x": 0, "y": 7, "w": 6, "h": 3, "title": "Power triangle"}
+        ]
+    })
+}
+
+pub fn systems_preset() -> serde_json::Value {
+    serde_json::json!({
+        "id": "systems",
+        "name": "Systems",
+        "cols": 12,
+        "rowHeight": 88,
+        "widgets": [
+            {"id": "s-pwr", "type": "power", "x": 0, "y": 0, "w": 6, "h": 4, "title": "Power systems"},
+            {"id": "s-ann", "type": "annunciators", "x": 6, "y": 0, "w": 6, "h": 3, "title": "Warning panel"},
+            {"id": "s-lights", "type": "lights", "x": 6, "y": 3, "w": 3, "h": 2, "title": "Lights"},
+            {"id": "s-doors", "type": "doors", "x": 9, "y": 3, "w": 3, "h": 2, "title": "Doors"},
+            {"id": "s-id", "type": "shipIdentity", "x": 0, "y": 4, "w": 4, "h": 2, "title": "Ship"},
+            {"id": "s-act", "type": "gameAction", "x": 4, "y": 4, "w": 4, "h": 2, "title": "Game action"},
+            {"id": "s-radar", "type": "radarContacts", "x": 8, "y": 4, "w": 4, "h": 3, "title": "Radar"}
+        ]
+    })
+}
+
+/// Example MFD presets seeded when missing. Does not overwrite a user-edited layout.
+pub fn default_presets() -> Vec<serde_json::Value> {
+    vec![
+        default_dashboard(),
+        flight_preset(),
+        combat_preset(),
+        systems_preset(),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use starcore_core::mfd::mfd_widget_catalog;
+
+    #[test]
+    fn seeded_presets_only_use_catalog_widget_ids() {
+        let ids: std::collections::HashSet<_> = mfd_widget_catalog().into_iter().map(|w| w.id).collect();
+        for preset in default_presets() {
+            let widgets = preset["widgets"].as_array().expect("widgets");
+            for w in widgets {
+                let ty = w["type"].as_str().expect("type");
+                assert!(ids.contains(ty), "preset {} uses unknown widget {ty}", preset["id"]);
+            }
+        }
+    }
+}
+
 pub fn default_settings() -> serde_json::Value {
     serde_json::json!({
         "locale": "en",
@@ -125,6 +210,7 @@ pub fn default_settings() -> serde_json::Value {
         "openRgbHost": "127.0.0.1:6742",
         "openRgbEnabled": true,
         "wledHosts": [],
-        "wledEnabled": true
+        "wledEnabled": true,
+        "activeDashboardId": "main"
     })
 }

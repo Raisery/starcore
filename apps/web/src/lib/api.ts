@@ -1,5 +1,5 @@
 import { apiUrl } from "./core";
-import type { ActionSchemaBundle, Dashboard, Workflow } from "./types";
+import type { ActionSchemaBundle, Dashboard, MfdWidgetDef, Workflow } from "./types";
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(apiUrl(path), {
@@ -73,9 +73,15 @@ export const api = {
       matchesPythonRed?: boolean;
       error?: string | null;
     }>("/api/lighting/virpil/raw", { method: "POST", body: JSON.stringify(body) }),
+  mfdCatalog: () => req<{ widgets: MfdWidgetDef[] }>("/api/mfd/catalog"),
+  dashboards: () => req<{ items: Dashboard[] }>("/api/dashboards"),
   dashboard: (id: string) => req<Dashboard>(`/api/dashboards/${id}`),
+  createDashboard: (name: string) =>
+    req<Dashboard>("/api/dashboards", { method: "POST", body: JSON.stringify({ name }) }),
   saveDashboard: (id: string, dash: Dashboard) =>
     req<Dashboard>(`/api/dashboards/${id}`, { method: "PUT", body: JSON.stringify(dash) }),
+  deleteDashboard: (id: string) =>
+    req(`/api/dashboards/${id}`, { method: "DELETE" }),
   settings: () => req<Record<string, unknown>>("/api/settings"),
   saveSettings: (s: Record<string, unknown>) =>
     req("/api/settings", { method: "PUT", body: JSON.stringify(s) }),

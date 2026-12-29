@@ -9,6 +9,7 @@ import type {
   LightingSnapshot,
   Locale,
   LogEntry,
+  MfdWidgetDef,
   ModuleInfo,
   Notice,
   RgbDevice,
@@ -43,6 +44,9 @@ interface AppState {
   log: LogEntry[];
   notices: Notice[];
   dashboard: Dashboard | null;
+  dashboards: Dashboard[];
+  mfdCatalog: MfdWidgetDef[];
+  activeDashboardId: string;
   error: string | null;
   setLocale: (locale: Locale) => void;
   bootstrap: () => Promise<void>;
@@ -51,6 +55,8 @@ interface AppState {
   refreshWorkflows: () => Promise<void>;
   refreshLog: () => Promise<void>;
   refreshLighting: () => Promise<void>;
+  refreshDashboards: () => Promise<void>;
+  setActiveDashboard: (id: string) => void;
 }
 
 let ws: WebSocket | null = null;
@@ -68,6 +74,9 @@ export const useApp = create<AppState>((set, get) => ({
   log: [],
   notices: [],
   dashboard: null,
+  dashboards: [],
+  mfdCatalog: [],
+  activeDashboardId: "main",
   error: null,
   setLocale: (locale) => {
     localStorage.setItem("starcore.locale", locale);
@@ -75,19 +84,25 @@ export const useApp = create<AppState>((set, get) => ({
   },
   bootstrap: async () => {
     try {
-      const [telemetry, catalog, workflows, modules, lighting, log, dashboard] = await Promise.all([
+      const [telemetry, catalog, workflows, modules, lighting, log, dashboards, mfd, settings] = await Promise.all([
         api.telemetry() as Promise<TelemetrySnapshot>,
         api.catalog() as Promise<FieldDescriptor[]>,
         api.workflows(),
         api.modules() as Promise<ModuleInfo[]>,
         api.lighting(),
         api.log(),
-        api.dashboard("main"),
+        api.dashboards(),
+        api.mfdCatalog(),
+        api.settings(),
       ]);
       if (bootTimer) {
         clearTimeout(bootTimer);
         bootTimer = null;
       }
+      const items = dashboards.items ?? [];
+      const savedId = typeof settings.activeDashboardId === "string" ? settings.activeDashboardId : "main";
+      const activeId = items.some((d) => d.id === savedId) ? savedId : (items[0]?.id ?? "main");
+      const dashboard = items.find((d) => d.id === activeId) ?? items[0] ?? null;
       set({
         telemetry,
         catalog,
@@ -96,7 +111,10 @@ export const useApp = create<AppState>((set, get) => ({
         lighting: asDevices(lighting),
         lightingBridges: asBridges(lighting),
         log: (log.entries as LogEntry[]) ?? [],
+        dashboards: items,
         dashboard,
+        mfdCatalog: mfd.widgets ?? [],
+        activeDashboardId: activeId,
         error: null,
       });
       get().connectWs();
@@ -164,5 +182,20 @@ export const useApp = create<AppState>((set, get) => ({
   refreshLighting: async () => {
     const raw = await api.lighting();
     set({ lighting: asDevices(raw), lightingBridges: asBridges(raw) });
+  },
+  refreshDashboards: async () => {
+    const dashboards = await api.dashboards();
+    const items = dashboards.items ?? [];
+    const activeId = get().activeDashboardId;
+    const dashboard = items.find((d) => d.id === activeId) ?? items[0] ?? null;
+    set({
+      dashboards: items,
+      dashboard,
+      activeDashboardId: dashboard?.id ?? activeId,
+    });
+  },
+  setActiveDashboard: (id) => {
+    const dashboard = get().dashboards.find((d) => d.id === id) ?? get().dashboard;
+    set({ activeDashboardId: id, dashboard: dashboard ?? null });
   },
 }));

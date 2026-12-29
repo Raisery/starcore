@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use starcore_core::actions::ExecSource;
 use starcore_core::error::CoreError;
 use starcore_core::events::CoreEvent;
+use starcore_core::mfd::mfd_widget_catalog;
 use starcore_core::telemetry::{field_catalog, TelemetryAdapter, TelemetryPatch, TelemetrySource};
 use starcore_engine::Workflow;
 use uuid::Uuid;
@@ -94,6 +95,10 @@ pub async fn get_telemetry(State(state): State<Arc<AppState>>) -> impl IntoRespo
 
 pub async fn get_catalog() -> impl IntoResponse {
     Json(field_catalog())
+}
+
+pub async fn get_mfd_catalog() -> impl IntoResponse {
+    Json(json!({ "widgets": mfd_widget_catalog() }))
 }
 
 #[derive(Deserialize)]
@@ -387,21 +392,84 @@ pub async fn virpil_raw(State(state): State<Arc<AppState>>, Json(body): Json<Vir
     Json(trace)
 }
 
+pub async fn list_dashboards(State(state): State<Arc<AppState>>) -> ApiResult<Json<Value>> {
+    let mut items = state.store.list_dashboards()?;
+    if items.is_empty() {
+        for preset in crate::seed::default_presets() {
+            if let Some(id) = preset.get("id").and_then(|v| v.as_str()) {
+                state.store.save_dashboard(id, &preset)?;
+            }
+        }
+        items = state.store.list_dashboards()?;
+    }
+    Ok(Json(json!({ "items": items })))
+}
+
 pub async fn get_dashboard(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    let dash = state
-        .store
-        .get_dashboard(&id)?
-        .unwrap_or_else(crate::seed::default_dashboard);
+    if let Some(dash) = state.store.get_dashboard(&id)? {
+        return Ok(Json(dash));
+    }
+    if id == "main" {
+        let dash = crate::seed::default_dashboard();
+        state.store.save_dashboard("main", &dash)?;
+        return Ok(Json(dash));
+    }
+    Err(CoreError::msg("preset not found").into())
+}
+
+#[derive(Deserialize)]
+pub struct CreateDashboardBody {
+    pub name: Option<String>,
+    pub id: Option<String>,
+}
+
+pub async fn create_dashboard(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<CreateDashboardBody>,
+) -> ApiResult<Json<Value>> {
+    let id = body.id.filter(|s| !s.is_empty()).unwrap_or_else(new_id);
+    if state.store.get_dashboard(&id)?.is_some() {
+        return Err(CoreError::Invalid(format!("preset `{id}` already exists")).into());
+    }
+    let name = body
+        .name
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "New MFD".into());
+    let dash = json!({
+        "id": id,
+        "name": name,
+        "cols": 12,
+        "rowHeight": 88,
+        "widgets": []
+    });
+    state.store.save_dashboard(&id, &dash)?;
     Ok(Json(dash))
 }
 
 pub async fn put_dashboard(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
-    Json(body): Json<Value>,
+    Json(mut body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
+    if let Some(obj) = body.as_object_mut() {
+        obj.insert("id".into(), json!(id));
+    }
     state.store.save_dashboard(&id, &body)?;
     Ok(Json(body))
+}
+
+pub async fn delete_dashboard(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let remaining = state.store.list_dashboards()?.len();
+    if remaining <= 1 {
+        return Err(CoreError::Invalid("keep at least one MFD preset".into()).into());
+    }
+    if !state.store.delete_dashboard(&id)? {
+        return Err(CoreError::msg("preset not found").into());
+    }
+    Ok(Json(json!({ "ok": true })))
 }
 
 pub async fn get_settings(State(state): State<Arc<AppState>>) -> ApiResult<Json<Value>> {

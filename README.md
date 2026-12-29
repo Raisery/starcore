@@ -131,14 +131,15 @@ Telemetry field paths follow **Star Citizen SDK 5.0.0 / Telemetry API 5.0.4** (`
 - Workflow Studio: create, edit, enable, duplicate, delete, import/export, test
 - Lighting: virtual RGB (simulator) + OpenRGB SDK + WLED HTTP/JSON + VIRPIL HID (VPC LED protocol), device/zone discovery, priority stack, restore previous effect, skip identical RGB frames
 - Audio (browser Web Audio) + in-app notifications
-- Customizable dashboard (`/dashboard`) over the local HTTP + WebSocket server
-- SQLite persistence (workflows, settings, dashboard, execution log)
+- Cockpit Studio MFD presets: pick widgets from the documented Telemetry API 5.0.4 catalog, persist layouts, remote `/dashboard`
+- SQLite persistence (workflows, settings, dashboards / MFD presets, execution log)
 - Workflow engine unit tests (`cargo test -p starcore-engine`)
 
 **Visible stubs (not faked)**
 
-- Automatic workflows **cannot** fire `TriggerGameAction` (backend `PermissionDenied`; player intent required)
-- Vehicle annunciators / weapons settings are mapped from the proto but not shown as first-class Explorer rows
+- Automatic workflows **cannot** fire `TriggerGameAction` (backend `PermissionDenied`; player intent required), including power-changing game actions
+- MFD stubs with no documented telemetry (power triangle, radar contacts, target info, signatures, cargo, mining, scanning, nav map, comms, missile lock)
+- Vehicle `weapons.settings` mapped from the proto but not a first-class Explorer row
 - `GameDebugInfo.vram` / `network` / `server` (optional debug subgroups)
 - Voice Assistant (JARVIS)
 - Input Studio hardware (HOTAS / keyboard capture)

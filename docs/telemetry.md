@@ -24,7 +24,20 @@ Simulator still writes only the original documented subset (fuel, speed, altitud
 
 `force_feedback` is mapped when present (`gunfire`, `stick_shaker`, `angular`, `linear`). Official docs: this group is **not filled yet** by the game.
 
-Vehicle `annunciators` and `weapons.settings` are mapped from the proto. They are **not** listed as first-class Telemetry Explorer rows.
+Vehicle `annunciators` and `weapons.settings` are mapped from the proto. Annunciators are an MFD widget. `weapons.settings` is not a first-class Explorer row.
+
+## MFD widgets (Cockpit Studio)
+
+`GET /api/mfd/catalog` lists every indicator the user can drop onto a preset. Implemented widgets bind only documented `TelemetryStreamResponse` paths.
+
+| Widget | Telemetry API 5.0.4 source |
+| --- | --- |
+| Shields (circle around a minimal ship mark) | `vehicle.state.shields.level` + `faces` (1 bubble, 2 front/back, 4 quadrant) |
+| Power systems (on/off gauges) | `vehicle.state.power.*` booleans (`VehiclePowerState`) |
+| Power triangle (Weapons/Shields/Engines pip) | **Unimplemented** — no analog allocation / wattage in 5.0.4 |
+| Radar / target / signatures / cargo / mining / scan / map / comms | **Unimplemented** — not in the official schema |
+
+`TriggerGameAction` (including any power-toggle actions the game lists) is player-intent only. Automatic workflows receive `PermissionDenied`.
 
 Not mapped (documented optional subgroups, left unimplemented in the snapshot): `GameDebugInfo.vram`, `GameDebugInfo.network`, `GameDebugInfo.server`.
 
