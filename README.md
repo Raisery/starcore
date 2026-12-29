@@ -138,8 +138,6 @@ Telemetry field paths follow **Star Citizen SDK 5.0.0 / Telemetry API 5.0.4** (`
 **Visible stubs (not faked)**
 
 - Automatic workflows **cannot** fire `TriggerGameAction` (backend `PermissionDenied`; player intent required)
-- Vehicle annunciators / weapons settings are mapped from the proto but not shown as first-class Explorer rows
-- `GameDebugInfo.vram` / `network` / `server` (optional debug subgroups)
 - Voice Assistant (JARVIS)
 - Input Studio hardware (HOTAS / keyboard capture)
 - Windows Dynamic Lighting

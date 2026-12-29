@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use starcore_core::actions::ExecSource;
 use starcore_core::error::CoreError;
 use starcore_core::events::CoreEvent;
-use starcore_core::telemetry::{field_catalog, TelemetryAdapter, TelemetryPatch, TelemetrySource};
+use starcore_core::telemetry::{field_catalog_for, TelemetryAdapter, TelemetryPatch, TelemetrySource};
 use starcore_engine::Workflow;
 use uuid::Uuid;
 
@@ -92,8 +92,9 @@ pub async fn get_telemetry(State(state): State<Arc<AppState>>) -> impl IntoRespo
     Json(state.snapshot().await)
 }
 
-pub async fn get_catalog() -> impl IntoResponse {
-    Json(field_catalog())
+pub async fn get_catalog(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let snap = state.snapshot().await;
+    Json(field_catalog_for(Some(&snap)))
 }
 
 #[derive(Deserialize)]
