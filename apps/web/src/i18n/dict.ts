@@ -72,6 +72,8 @@ export const dict = {
       addAction: "Add action",
       empty: "No workflows yet.",
       pick: "Select a workflow.",
+      showJson: "Advanced JSON",
+      hideJson: "Hide JSON",
     },
     light: {
       title: "Lighting Studio",
@@ -89,6 +91,10 @@ export const dict = {
       discovered: "Device list refreshed",
       zone: "Zone",
       allZones: "All zones",
+      sendRaw: "Send raw VPC packet",
+      rawSent: "HID Feature report sent (see hex + path)",
+      rawFailed: "HID send failed — check hex/path below",
+      virtualSelected: "A virtual keyboard is selected. VIRPIL LEDs need device virpil:3344:83e8 (left) or virpil:3344:43e8 (right).",
     },
     tel: {
       title: "Telemetry Explorer",
@@ -226,6 +232,8 @@ export const dict = {
       addAction: "Ajouter une action",
       empty: "Aucun workflow.",
       pick: "Sélectionnez un workflow.",
+      showJson: "JSON avancé",
+      hideJson: "Masquer le JSON",
     },
     light: {
       title: "Lighting Studio",
@@ -243,6 +251,10 @@ export const dict = {
       discovered: "Liste des périphériques mise à jour",
       zone: "Zone",
       allZones: "Toutes les zones",
+      sendRaw: "Envoyer le paquet VPC brut",
+      rawSent: "Rapport HID Feature envoyé (hex + chemin ci-dessous)",
+      rawFailed: "Échec HID — voir hex/chemin ci-dessous",
+      virtualSelected: "Le clavier virtuel est sélectionné. Les LEDs VIRPIL exigent virpil:3344:83e8 (gauche) ou virpil:3344:43e8 (droite).",
     },
     tel: {
       title: "Explorateur télémétrie",

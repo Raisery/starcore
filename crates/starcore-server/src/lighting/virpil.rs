@@ -15,12 +15,14 @@
 //! **not** launch `VPC_LED_Control.exe`. Live HID is **Windows-only**.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use starcore_core::error::CoreError;
 
-use super::backend::{BridgeStatus, DeviceHandle, DiscoverOutcome, DiscoveredDevice, LightingBackend, VirpilProfile};
+use super::backend::{
+    BridgeStatus, DeviceHandle, DiscoverOutcome, DiscoveredDevice, LightingBackend, VirpilProfile, VirpilSendTrace,
+};
 use super::{AppliedEffect, EffectKind, ZoneInfo};
 
 /// VIRPIL / Leaguer Microelectronics USB vendor ID.
@@ -55,6 +57,35 @@ pub struct VirpilHidInfo {
 pub trait VirpilHid: Send + Sync {
     fn enumerate(&self) -> Result<Vec<VirpilHidInfo>, String>;
     fn send_feature(&self, path: &str, report: &[u8]) -> Result<(), String>;
+}
+
+/// Space-separated uppercase hex, same dump as `vpc_led_native.py` / Wireshark.
+pub fn report_hex(report: &[u8]) -> String {
+    report.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ")
+}
+
+/// `build_report("FF","00","00")` — 38 bytes, board 0x67, fill 5..=36 with 0x83.
+pub fn python_red_hex() -> String {
+    report_hex(&pack_grip_all([255, 0, 0]))
+}
+
+pub fn parse_report_hex(hex: &str) -> Result<Vec<u8>, CoreError> {
+    let mut raw: Vec<u8> = hex
+        .split(|c: char| c.is_ascii_whitespace() || c == ',' || c == '-')
+        .filter(|p| !p.is_empty())
+        .map(|p| u8::from_str_radix(p.trim_start_matches("0x").trim_start_matches("0X"), 16))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| CoreError::msg(format!("invalid HID hex: {e}")))?;
+    if raw.len() == 39 && raw[0] == 0 {
+        raw.remove(0);
+    }
+    if raw.len() != REPORT_LEN {
+        return Err(CoreError::msg(format!(
+            "VIRPIL Feature report must be {REPORT_LEN} bytes, got {}",
+            raw.len()
+        )));
+    }
+    Ok(raw)
 }
 
 /// Live HID via `hidapi` (`windows-native`). Other OSes compile the protocol
@@ -100,23 +131,65 @@ fn enumerate_hid() -> Result<Vec<VirpilHidInfo>, String> {
     )
 }
 
+/// Match `vpc_led_native._send_report`: CreateFileW (no OVERLAPPED) + HidD_SetFeature(38).
+/// hidapi pads to FeatureReportByteLength and opens overlapped — that is not the working Python path.
+#[cfg(windows)]
+fn send_feature_native(path: &str, report: &[u8]) -> Result<(), String> {
+    use windows_sys::Win32::Devices::HumanInterfaceDevice::HidD_SetFeature;
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
+
+    const GENERIC_READ: u32 = 0x8000_0000;
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+
+    if report.len() != REPORT_LEN {
+        return Err(format!("report is {} bytes, Python sends {REPORT_LEN}", report.len()));
+    }
+    let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+    let handle = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            GENERIC_READ | GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            0,
+            std::ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+        let err = unsafe { GetLastError() };
+        return Err(format!(
+            "CreateFileW MI_01 failed ({path}) winerr {err}. Close VPC Configuration / Gremlin; allow StarCore.exe on MI_01 in HidHide."
+        ));
+    }
+    let ok = unsafe { HidD_SetFeature(handle, report.as_ptr() as *const _, REPORT_LEN as u32) };
+    let err = unsafe { GetLastError() };
+    unsafe { CloseHandle(handle) };
+    if ok == 0 {
+        return Err(format!(
+            "HidD_SetFeature({REPORT_LEN} bytes) failed on {path} winerr {err}"
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(windows)]
 fn send_feature_hid(path: &str, report: &[u8]) -> Result<(), String> {
-    use std::ffi::CString;
-    let api = hidapi::HidApi::new().map_err(|e| format!("hidapi init: {e}"))?;
-    let cpath = CString::new(path).map_err(|e| format!("HID path is not a C string: {e}"))?;
-    let dev = api.open_path(&cpath).map_err(|e| {
-        format!(
-            "open_path MI_01 failed ({path}): {e}. Close VPC Configuration / Gremlin; allow StarCore.exe on MI_01 in HidHide."
-        )
-    })?;
-    // hidapi windows-native = HidD_SetFeature. First byte is report ID 0x02 (38-byte VPC packet).
-    dev.send_feature_report(report).map_err(|e| {
-        format!(
-            "HidD_SetFeature/send_feature_report failed on {path} ({} bytes): {e}",
-            report.len()
-        )
-    })
+    match send_feature_native(path, report) {
+        Ok(()) => Ok(()),
+        Err(native) => {
+            use std::ffi::CString;
+            let api = hidapi::HidApi::new().map_err(|e| format!("{native}; hidapi init: {e}"))?;
+            let cpath = CString::new(path).map_err(|e| format!("{native}; HID path: {e}"))?;
+            let dev = api
+                .open_path(&cpath)
+                .map_err(|e| format!("{native}; hidapi open_path failed: {e}"))?;
+            dev.send_feature_report(report).map_err(|e| {
+                format!("{native}; hidapi send_feature_report (padded FeatureReportByteLength) failed: {e}")
+            })
+        }
+    }
 }
 
 #[cfg(not(windows))]
@@ -126,18 +199,38 @@ fn send_feature_hid(_path: &str, _report: &[u8]) -> Result<(), String> {
 
 pub struct VirpilBackend {
     hid: Arc<dyn VirpilHid>,
+    last: Mutex<Option<VirpilSendTrace>>,
 }
 
 impl VirpilBackend {
     pub fn new() -> Self {
         Self {
             hid: Arc::new(HidApiBus),
+            last: Mutex::new(None),
         }
     }
 
     #[cfg(test)]
     pub fn with_hid(hid: Arc<dyn VirpilHid>) -> Self {
-        Self { hid }
+        Self {
+            hid,
+            last: Mutex::new(None),
+        }
+    }
+
+    fn record(&self, path: &str, report: &[u8], error: Option<String>) {
+        let hex = report_hex(report);
+        let python = python_red_hex();
+        *self.last.lock().unwrap() = Some(VirpilSendTrace {
+            ok: error.is_none(),
+            device_id: String::new(),
+            path: path.to_string(),
+            hex: hex.clone(),
+            bytes: report.len(),
+            python_red_hex: python.clone(),
+            matches_python_red: hex.eq_ignore_ascii_case(&python),
+            error,
+        });
     }
 }
 
@@ -178,11 +271,46 @@ impl LightingBackend for VirpilBackend {
             frame_rgb
         };
         let report = pack_for_zone(zone, color)?;
+        self.send_report(paths, report).await
+    }
+
+    fn last_hid_trace(&self) -> Option<VirpilSendTrace> {
+        self.last.lock().unwrap().clone()
+    }
+
+    async fn send_hid_report(&self, handle: &DeviceHandle, report: &[u8]) -> Result<(), CoreError> {
+        let DeviceHandle::Virpil { paths, .. } = handle else {
+            return Err(CoreError::msg("VIRPIL send_hid_report on non-VIRPIL handle"));
+        };
+        self.send_report(paths, report.to_vec()).await
+    }
+}
+
+impl VirpilBackend {
+    async fn send_report(&self, paths: &[String], report: Vec<u8>) -> Result<(), CoreError> {
         let hid = self.hid.clone();
-        let paths = paths.clone();
-        tokio::task::spawn_blocking(move || send_reports(&*hid, &paths, &report))
+        let paths = paths.to_vec();
+        let hex = report_hex(&report);
+        let log_report = report.clone();
+        tracing::info!(path_count = paths.len(), hex = %hex, "VIRPIL HID Feature report");
+        let sent = tokio::task::spawn_blocking(move || send_reports(&*hid, &paths, &report))
             .await
-            .map_err(|e| CoreError::msg(format!("VIRPIL HID join: {e}")))?
+            .map_err(|e| CoreError::msg(format!("VIRPIL HID join: {e}")))?;
+        match sent {
+            Ok(path) => {
+                tracing::info!(%path, %hex, "VIRPIL HidD_SetFeature ok");
+                self.record(&path, &log_report, None);
+                Ok(())
+            }
+            Err((path, failed, e)) => {
+                tracing::warn!(%path, hex = %report_hex(&failed), error = %e, "VIRPIL HidD_SetFeature failed");
+                self.record(&path, &failed, Some(e.clone()));
+                Err(CoreError::msg(format!(
+                    "VIRPIL SetFeature failed ({e}) path={path} bytes={} hex={hex}",
+                    failed.len()
+                )))
+            }
+        }
     }
 }
 
@@ -242,7 +370,7 @@ fn discover_from_hid(list: Vec<VirpilHidInfo>) -> DiscoverOutcome {
             implemented: true,
             connected: true,
             stub_reason,
-            software_animation: true,
+            software_animation: false,
             zones: zones_for(),
             handle: DeviceHandle::Virpil {
                 vid,
@@ -353,25 +481,27 @@ fn pack_for_zone(zone: Option<&str>, rgb: [u8; 3]) -> Result<Vec<u8>, CoreError>
     }
 }
 
-fn send_reports(hid: &dyn VirpilHid, paths: &[String], report: &[u8]) -> Result<(), CoreError> {
+fn send_reports(hid: &dyn VirpilHid, paths: &[String], report: &[u8]) -> Result<String, (String, Vec<u8>, String)> {
     let led_paths: Vec<&String> = paths.iter().filter(|p| !is_joystick_path(p)).collect();
     if led_paths.is_empty() {
-        return Err(CoreError::msg(
-            "VIRPIL LED interface MI_01 missing. HID lists the stick but writes must go to MI_01 (not joystick MI_00). Close VPC Configuration / Gremlin exclusive lock, and allow StarCore.exe in HidHide.",
+        return Err((
+            String::new(),
+            report.to_vec(),
+            "VIRPIL LED interface MI_01 missing. HID lists the stick but writes must go to MI_01 (not joystick MI_00). Close VPC Configuration / Gremlin exclusive lock, and allow StarCore.exe in HidHide.".into(),
         ));
     }
     let mut last = String::from("no HID path tried");
-    let mut ok = false;
-    for path in led_paths {
+    let mut last_path = led_paths[0].clone();
+    for path in &led_paths {
         match hid.send_feature(path, report) {
-            Ok(()) => ok = true,
-            Err(e) => last = format!("{path}: {e}"),
+            Ok(()) => return Ok((*path).clone()),
+            Err(e) => {
+                last_path = (*path).clone();
+                last = format!("{path}: {e}");
+            }
         }
     }
-    if !ok {
-        return Err(CoreError::msg(format!("VIRPIL SetFeature failed ({last})")));
-    }
-    Ok(())
+    Err((last_path, report.to_vec(), last))
 }
 
 fn is_joystick_path(path: &str) -> bool {
@@ -433,9 +563,6 @@ pub fn looks_like_openrgb_virpil(name: &str, vendor: &str) -> bool {
         .iter()
         .any(|k| blob.contains(k))
 }
-
-#[cfg(test)]
-use std::sync::Mutex;
 
 #[cfg(test)]
 pub struct FakeVirpilHid {
@@ -509,6 +636,16 @@ mod tests {
         assert!(p[5..=36].iter().all(|&b| b == 0x83));
         assert_eq!(p[37], 0xf0);
         assert_eq!(p[5], color_byte([255, 0, 0]));
+        let expected = {
+            let mut s = String::from("02 67 00 00 00");
+            for _ in 0..32 {
+                s.push_str(" 83");
+            }
+            s.push_str(" F0");
+            s
+        };
+        assert_eq!(python_red_hex(), expected);
+        assert_eq!(report_hex(&p), expected);
     }
 
     #[test]

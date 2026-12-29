@@ -17,16 +17,17 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use starcore_core::actions::{ActionContext, ActionExecutor, ActionOutcome, ActionSpec};
+use starcore_core::actions::{ActionContext, ActionExecutor, ActionOutcome, ActionSpec, ExecSource};
 use starcore_core::error::CoreError;
 use starcore_core::events::{CoreEvent, EventBus};
 
-pub use backend::{BridgeStatus, LightingConfig};
+pub use backend::{BridgeStatus, LightingConfig, VirpilSendTrace};
 use backend::{DeviceHandle, DiscoveredDevice, LightingBackend, RgbFrame};
 use color::{brightness_u8, frame_rgb};
 use openrgb::OpenRgbBackend;
 use stub::StubBackend;
 use virpil::VirpilBackend;
+pub use virpil::{pack_grip_all, parse_report_hex, python_red_hex, report_hex};
 use virt::VirtualBackend;
 use wled::WledBackend;
 
@@ -78,6 +79,8 @@ pub struct LightingDevice {
     pub zones: Vec<ZoneInfo>,
     pub stack: Vec<RgbLease>,
     pub current: AppliedEffect,
+    #[serde(default)]
+    pub hid_paths: Vec<String>,
     #[serde(skip)]
     handle: DeviceHandle,
     #[serde(skip)]
@@ -89,6 +92,8 @@ pub struct LightingDevice {
 pub struct LightingSnapshot {
     pub devices: Vec<LightingDevice>,
     pub bridges: Vec<BridgeStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_virpil_send: Option<VirpilSendTrace>,
 }
 
 pub struct LightingEngine {
@@ -102,6 +107,7 @@ struct EngineState {
     devices: HashMap<String, LightingDevice>,
     last_sent: HashMap<String, RgbFrame>,
     bridges: Vec<BridgeStatus>,
+    last_virpil_send: Option<VirpilSendTrace>,
 }
 
 impl LightingEngine {
@@ -124,6 +130,7 @@ impl LightingEngine {
                 devices: HashMap::new(),
                 last_sent: HashMap::new(),
                 bridges: Vec::new(),
+                last_virpil_send: None,
             }),
             backends,
             bus,
@@ -174,6 +181,7 @@ impl LightingEngine {
         LightingSnapshot {
             devices,
             bridges: g.bridges.clone(),
+            last_virpil_send: g.last_virpil_send.clone(),
         }
     }
 
@@ -187,6 +195,16 @@ impl LightingEngine {
         zone: Option<&str>,
         lease: RgbLease,
     ) -> Result<ActionOutcome, CoreError> {
+        self.apply_lease(device_id, zone, lease, false).await
+    }
+
+    async fn apply_lease(
+        &self,
+        device_id: &str,
+        zone: Option<&str>,
+        lease: RgbLease,
+        force: bool,
+    ) -> Result<ActionOutcome, CoreError> {
         let plan = {
             let mut g = self.inner.lock().unwrap();
             let device_id = resolve_device_id(&g.devices, device_id).ok_or_else(|| {
@@ -195,6 +213,11 @@ impl LightingEngine {
                     known_device_ids(&g.devices)
                 ))
             })?;
+            // Lighting Studio preview holds a 10_000-priority `__preview__` lease.
+            // A real workflow (priority 0) must drop it or HID never leaves the stick.
+            if lease.workflow_id.as_deref() != Some("__preview__") {
+                drop_preview_leases(&mut g);
+            }
             {
                 let dev = g
                     .devices
@@ -213,6 +236,9 @@ impl LightingEngine {
                 }
                 insert_lease(&mut dev.stack, lease);
                 recompute(dev);
+            }
+            if force {
+                forget_last_sent(&mut g, &device_id, zone);
             }
             hardware_plan(&g, &device_id, zone, self.origin)
         };
@@ -261,6 +287,105 @@ impl LightingEngine {
         )
         .await?;
         Ok(())
+    }
+
+    /// Lighting Studio debug: send a 38-byte VPC Feature report (default: Python red fill).
+    pub async fn send_virpil_raw(&self, device_id: Option<&str>, hex: Option<&str>) -> VirpilSendTrace {
+        let python = python_red_hex();
+        let report = match hex.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(h) => match parse_report_hex(h) {
+                Ok(r) => r,
+                Err(e) => {
+                    return VirpilSendTrace {
+                        ok: false,
+                        device_id: device_id.unwrap_or("").into(),
+                        path: String::new(),
+                        hex: h.to_string(),
+                        bytes: 0,
+                        python_red_hex: python,
+                        matches_python_red: false,
+                        error: Some(e.to_string()),
+                    };
+                }
+            },
+            None => pack_grip_all([255, 0, 0]),
+        };
+        let picked = {
+            let g = self.inner.lock().unwrap();
+            let chosen = if let Some(req) = device_id.map(str::trim).filter(|s| !s.is_empty()) {
+                resolve_device_id(&g.devices, req)
+            } else {
+                g.devices.values().find(|d| d.adapter == "virpil").map(|d| d.id.clone())
+            };
+            match chosen {
+                Some(id) => {
+                    let dev = g.devices.get(&id);
+                    match dev {
+                        Some(d) if d.adapter == "virpil" => Ok((id, d.handle.clone())),
+                        Some(d) => Err(format!(
+                            "{} is adapter {} — pick virpil:3344:83e8, not the virtual keyboard",
+                            d.id, d.adapter
+                        )),
+                        None => Err(format!("unknown RGB device {id}")),
+                    }
+                }
+                None => Err(format!(
+                    "no VIRPIL device. Lighting Studio → Save & discover. Known: {}",
+                    known_device_ids(&g.devices)
+                )),
+            }
+        };
+        let (id, handle) = match picked {
+            Ok(v) => v,
+            Err(error) => {
+                return VirpilSendTrace {
+                    ok: false,
+                    device_id: device_id.unwrap_or("").into(),
+                    path: String::new(),
+                    hex: report_hex(&report),
+                    bytes: report.len(),
+                    python_red_hex: python.clone(),
+                    matches_python_red: report_hex(&report).eq_ignore_ascii_case(&python),
+                    error: Some(error),
+                };
+            }
+        };
+        let Some(backend) = self.backends.iter().find(|b| b.adapter_id() == "virpil").cloned() else {
+            return VirpilSendTrace {
+                ok: false,
+                device_id: id,
+                path: String::new(),
+                hex: report_hex(&report),
+                bytes: report.len(),
+                python_red_hex: python.clone(),
+                matches_python_red: report_hex(&report).eq_ignore_ascii_case(&python),
+                error: Some("VIRPIL adapter missing".into()),
+            };
+        };
+        let send_res = backend.send_hid_report(&handle, &report).await;
+        let mut trace = backend.last_hid_trace().unwrap_or_else(|| VirpilSendTrace {
+            ok: send_res.is_ok(),
+            device_id: id.clone(),
+            path: String::new(),
+            hex: report_hex(&report),
+            bytes: report.len(),
+            python_red_hex: python.clone(),
+            matches_python_red: report_hex(&report).eq_ignore_ascii_case(&python),
+            error: send_res.as_ref().err().map(|e| e.to_string()),
+        });
+        trace.device_id = id;
+        if let Err(e) = send_res {
+            trace.ok = false;
+            if trace.error.is_none() {
+                trace.error = Some(e.to_string());
+            }
+        }
+        {
+            let mut g = self.inner.lock().unwrap();
+            g.last_virpil_send = Some(trace.clone());
+        }
+        self.publish();
+        trace
     }
 
     pub async fn restore_idle(&self) {
@@ -347,12 +472,19 @@ impl LightingEngine {
                 if let Some(dev) = g.devices.get_mut(&plan.device_id) {
                     dev.connected = true;
                 }
+                let hid = capture_virpil_trace(&*backend, &plan.device_id);
+                if let Some(t) = hid.clone() {
+                    g.last_virpil_send = Some(t);
+                }
+                let extra = hid
+                    .map(|t| format!(" | {} bytes {} via {}", t.bytes, t.hex, t.path))
+                    .unwrap_or_default();
                 drop(g);
                 self.publish();
                 Ok(ActionOutcome {
                     action_id: action_id.into(),
                     ok: true,
-                    message: ok_message.into(),
+                    message: format!("{ok_message}{extra}"),
                     skipped: false,
                 })
             }
@@ -360,6 +492,9 @@ impl LightingEngine {
                 let mut g = self.inner.lock().unwrap();
                 if let Some(dev) = g.devices.get_mut(&plan.device_id) {
                     dev.connected = false;
+                }
+                if let Some(t) = capture_virpil_trace(&*backend, &plan.device_id) {
+                    g.last_virpil_send = Some(t);
                 }
                 drop(g);
                 self.publish();
@@ -449,9 +584,19 @@ fn merge_discovered(d: DiscoveredDevice, prev: Option<&LightingDevice>) -> Light
         zones: d.zones,
         stack,
         current,
+        hid_paths: match &d.handle {
+            DeviceHandle::Virpil { paths, .. } => paths.clone(),
+            _ => Vec::new(),
+        },
         handle: d.handle,
         software_animation: d.software_animation,
     }
+}
+
+fn capture_virpil_trace(backend: &dyn LightingBackend, device_id: &str) -> Option<VirpilSendTrace> {
+    let mut t = backend.last_hid_trace()?;
+    t.device_id = device_id.to_string();
+    Some(t)
 }
 
 fn adapter_order(adapter: &str) -> u8 {
@@ -477,6 +622,23 @@ fn insert_lease(stack: &mut Vec<RgbLease>, lease: RgbLease) {
     stack.retain(|l| l.workflow_id != lease.workflow_id || l.workflow_id.is_none());
     stack.push(lease);
     stack.sort_by_key(|l| l.priority);
+}
+
+fn drop_preview_leases(g: &mut EngineState) {
+    for dev in g.devices.values_mut() {
+        let n = dev.stack.len();
+        dev.stack.retain(|l| l.workflow_id.as_deref() != Some("__preview__"));
+        if dev.stack.len() != n {
+            recompute(dev);
+        }
+    }
+}
+
+fn forget_last_sent(g: &mut EngineState, device_id: &str, zone: Option<&str>) {
+    g.last_sent.remove(device_id);
+    if let Some(z) = zone {
+        g.last_sent.remove(&format!("{device_id}#{z}"));
+    }
 }
 
 fn recompute(dev: &mut LightingDevice) {
@@ -539,7 +701,7 @@ fn channel_u8(v: &serde_json::Value) -> Option<u8> {
     s.parse::<u16>().ok().map(|n| n.min(255) as u8)
 }
 
-/// Workflow `rgb.set` params the UI textarea accepts (`deviceId` / `zone` / `color` / `effect`).
+/// Workflow `rgb.set` params (`deviceId` / `zone` / `color` / `effect`). Empty `deviceId` is resolved later.
 #[derive(Debug, Clone, PartialEq)]
 struct RgbSetParams {
     device_ids: Vec<String>,
@@ -571,10 +733,6 @@ fn parse_rgb_set_params(params: &serde_json::Value) -> RgbSetParams {
             _ => {}
         }
     }
-    if device_ids.is_empty() {
-        device_ids.push("keyboard".into());
-    }
-
     let zone = param_str(params, &["zone", "zoneId", "zone_id"]).and_then(|z| {
         let z = z.trim();
         if z.is_empty() || z.eq_ignore_ascii_case("all") {
@@ -637,6 +795,32 @@ fn resolve_device_id(devices: &HashMap<String, LightingDevice>, requested: &str)
     devices.keys().find(|k| k.to_ascii_lowercase() == lower).cloned()
 }
 
+fn fallback_device_ids(devices: &HashMap<String, LightingDevice>) -> Vec<String> {
+    let mut virpil: Vec<String> = devices
+        .values()
+        .filter(|d| d.implemented && d.adapter == "virpil")
+        .map(|d| d.id.clone())
+        .collect();
+    virpil.sort();
+    if !virpil.is_empty() {
+        return virpil;
+    }
+    let mut hw: Vec<String> = devices
+        .values()
+        .filter(|d| d.implemented && d.adapter != "virtual")
+        .map(|d| d.id.clone())
+        .collect();
+    hw.sort();
+    if !hw.is_empty() {
+        return hw;
+    }
+    if devices.contains_key("keyboard") {
+        vec!["keyboard".into()]
+    } else {
+        Vec::new()
+    }
+}
+
 fn known_device_ids(devices: &HashMap<String, LightingDevice>) -> String {
     let mut ids: Vec<_> = devices.keys().cloned().collect();
     ids.sort();
@@ -656,19 +840,30 @@ impl ActionExecutor for LightingEngine {
     async fn execute(&self, spec: &ActionSpec, ctx: &ActionContext) -> Result<ActionOutcome, CoreError> {
         match spec.kind.as_str() {
             "rgb.set" => {
-                let parsed = parse_rgb_set_params(&spec.params);
+                let raw = if ctx.interpolated_params.is_object() {
+                    &ctx.interpolated_params
+                } else {
+                    &spec.params
+                };
+                let mut parsed = parse_rgb_set_params(raw);
+                if parsed.device_ids.is_empty() {
+                    let g = self.inner.lock().unwrap();
+                    parsed.device_ids = fallback_device_ids(&g.devices);
+                }
                 let mut last = ActionOutcome {
                     action_id: spec.id.clone(),
                     ok: false,
-                    message: "rgb.set: no deviceId".into(),
+                    message: "rgb.set: no deviceId — pick a VIRPIL / OpenRGB / WLED device (not the virtual keyboard)"
+                        .into(),
                     skipped: true,
                 };
+                let force = ctx.source == ExecSource::PlayerIntent;
                 for requested in &parsed.device_ids {
                     let resolved = {
                         let g = self.inner.lock().unwrap();
                         resolve_device_id(&g.devices, requested).ok_or_else(|| {
                             format!(
-                                "unknown RGB device {requested}. Known: {}. Lighting Studio → Save & discover, then use that exact id (hex is lowercase).",
+                                "unknown RGB device {requested}. Known: {}. Lighting Studio → Save & discover, then pick that device in the form (hex is lowercase).",
                                 known_device_ids(&g.devices)
                             )
                         })
@@ -686,7 +881,7 @@ impl ActionExecutor for LightingEngine {
                         }
                     };
                     last = match self
-                        .apply(
+                        .apply_lease(
                             &device_id,
                             parsed.zone.as_deref(),
                             RgbLease {
@@ -699,6 +894,7 @@ impl ActionExecutor for LightingEngine {
                                     speed_ms: parsed.speed_ms,
                                 },
                             },
+                            force,
                         )
                         .await
                     {
@@ -1032,6 +1228,9 @@ mod tests {
         }));
         assert_eq!(omitted_effect.kind, EffectKind::Static);
         assert_eq!(omitted_effect.zone, None);
+
+        let empty = parse_rgb_set_params(&serde_json::json!({ "color": "#ff0000" }));
+        assert!(empty.device_ids.is_empty());
     }
 
     #[tokio::test]
@@ -1067,6 +1266,113 @@ mod tests {
         assert!(sent[0].1[5..=36].iter().all(|&b| b == 0x83));
     }
 
+    fn rgb_ctx(wf: &str, spec: &ActionSpec, prio: i32, source: ExecSource) -> ActionContext {
+        ActionContext {
+            workflow_id: wf.into(),
+            workflow_name: wf.into(),
+            priority: prio,
+            snapshot: Simulator::new().snapshot(),
+            source,
+            interpolated_params: spec.params.clone(),
+        }
+    }
+
+    #[tokio::test]
+    async fn empty_device_id_targets_virpil_not_keyboard() {
+        let hid = super::virpil::FakeVirpilHid::alpha_stick();
+        let engine = LightingEngine::with_backends(
+            EventBus::new(),
+            vec![
+                Arc::new(VirtualBackend) as Arc<dyn LightingBackend>,
+                Arc::new(super::virpil::VirpilBackend::with_hid(hid.clone())) as Arc<dyn LightingBackend>,
+            ],
+        );
+        engine.discover().await;
+        let spec = ActionSpec {
+            id: "a".into(),
+            kind: "rgb.set".into(),
+            params: serde_json::json!({
+                "color": "#ff0000",
+                "effect": "static",
+                "brightness": 1
+            }),
+        };
+        let out = engine
+            .execute(&spec, &rgb_ctx("red", &spec, 0, ExecSource::PlayerIntent))
+            .await
+            .unwrap();
+        assert!(out.ok, "{}", out.message);
+        assert!(out.message.contains("virpil:3344:83e8") || !out.skipped);
+        let sent = hid.sent.lock().unwrap();
+        assert_eq!(sent.len(), 1, "must HID-send VIRPIL, not the virtual keyboard");
+        assert!(sent[0].1[5..=36].iter().all(|&b| b == 0x83));
+        let kb = engine
+            .snapshot()
+            .devices
+            .into_iter()
+            .find(|d| d.id == "keyboard")
+            .unwrap();
+        assert_ne!(kb.current.color.to_ascii_lowercase(), "#ff0000");
+    }
+
+    #[tokio::test]
+    async fn workflow_rgb_set_overrides_preview_lease() {
+        let hid = super::virpil::FakeVirpilHid::alpha_stick();
+        let engine = LightingEngine::with_backends(
+            EventBus::new(),
+            vec![Arc::new(super::virpil::VirpilBackend::with_hid(hid.clone())) as Arc<dyn LightingBackend>],
+        );
+        engine.discover().await;
+        engine
+            .preview(
+                "virpil:3344:83e8",
+                Some("grip"),
+                AppliedEffect {
+                    kind: EffectKind::Static,
+                    color: "#00ffff".into(),
+                    brightness: 1.0,
+                    speed_ms: 700,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(hid.sent.lock().unwrap().len(), 1);
+        let spec = ActionSpec {
+            id: "a".into(),
+            kind: "rgb.set".into(),
+            params: serde_json::json!({
+                "deviceId": "virpil:3344:83e8",
+                "zone": "grip",
+                "color": "#ff0000",
+                "effect": "static",
+                "brightness": 1
+            }),
+        };
+        let out = engine
+            .execute(&spec, &rgb_ctx("wf", &spec, 0, ExecSource::PlayerIntent))
+            .await
+            .unwrap();
+        assert!(out.ok, "{}", out.message);
+        assert!(!out.skipped, "{}", out.message);
+        let sent = hid.sent.lock().unwrap();
+        assert!(sent.len() >= 2, "preview then workflow must both send");
+        let last = &sent[sent.len() - 1].1;
+        assert_eq!(last[1], 0x67);
+        assert!(
+            last[5..=36].iter().all(|&b| b == 0x83),
+            "workflow red after preview cyan"
+        );
+        let stack = engine
+            .snapshot()
+            .devices
+            .into_iter()
+            .find(|d| d.id == "virpil:3344:83e8")
+            .unwrap()
+            .stack;
+        assert!(stack.iter().all(|l| l.workflow_id.as_deref() != Some("__preview__")));
+        assert_eq!(stack.last().unwrap().workflow_id.as_deref(), Some("wf"));
+    }
+
     #[tokio::test]
     async fn rgb_set_unknown_device_lists_known_ids() {
         let (engine, _, _) = harness().await;
@@ -1092,6 +1398,36 @@ mod tests {
         assert!(!out.ok);
         assert!(out.message.contains("unknown RGB device"));
         assert!(out.message.contains("virpil:3344:83e8") || out.message.contains("Known"));
+    }
+
+    #[tokio::test]
+    async fn virpil_raw_defaults_to_python_red_on_mi01() {
+        let hid = super::virpil::FakeVirpilHid::alpha_stick();
+        let engine = LightingEngine::with_backends(
+            EventBus::new(),
+            vec![Arc::new(super::virpil::VirpilBackend::with_hid(hid.clone())) as Arc<dyn LightingBackend>],
+        );
+        engine.discover().await;
+        let trace = engine.send_virpil_raw(None, None).await;
+        assert!(trace.ok, "{}", trace.error.unwrap_or_default());
+        assert!(trace.path.to_ascii_uppercase().contains("MI_01"));
+        assert_eq!(trace.hex, python_red_hex());
+        assert!(trace.matches_python_red);
+        assert_eq!(trace.bytes, 38);
+        let snap = engine.snapshot();
+        assert_eq!(
+            snap.last_virpil_send.as_ref().map(|t| t.hex.clone()),
+            Some(python_red_hex())
+        );
+        assert!(!snap.devices[0].hid_paths.is_empty());
+    }
+
+    #[tokio::test]
+    async fn virpil_raw_rejects_virtual_keyboard() {
+        let (engine, _, _) = harness().await;
+        let trace = engine.send_virpil_raw(Some("keyboard"), None).await;
+        assert!(!trace.ok);
+        assert!(trace.error.as_ref().unwrap().contains("virtual keyboard"));
     }
 
     #[test]

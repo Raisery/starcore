@@ -183,20 +183,14 @@ There is **no public VIRPIL LED SDK**. StarCore talks USB HID Feature reports on
 
 1. `cargo test -p starcore-server` — captured red packet `02 67 00 … 83 … F0`, MI_01 path filter, fake HID (no stick required).
 2. With the stick: Lighting Studio → **Save & discover**. A connected device `virpil:3344:83e8` (left) / `virpil:3344:43e8` (right) should appear. Preview zone **All grip LEDs**.
-3. Workflow action `rgb.set` — the UI textarea is **JSON params only** (not `deviceId` as a sibling of `kind`). Exact object the engine reads:
+3. Workflow action `rgb.set` — Workflow Studio builds a **form** from the lighting module schema (`GET /api/action-schema`): device and zone dropdowns (same ids as Lighting Studio), effect, color picker, brightness. JSON is **Advanced JSON** / export only. Pick `virpil:3344:83e8` (left) or `virpil:3344:43e8` (right). `effect` **static** for a solid color. **Save**, then **Test** — Test is player intent and drops the Lighting Studio `__preview__` lease so the stick actually receives the workflow packet (preview used priority 10 000 and used to swallow workflow priority 0). If `deviceId` is omitted, `rgb.set` targets every discovered VIRPIL stick, not the virtual keyboard.
+4. Lighting Studio defaults to the VIRPIL stick when one is discovered (not the virtual keyboard). **Send raw VPC packet** logs the HID **MI_01** path and the 38-byte hex. It must match Python `build_report("FF","00","00")`:
 
-```json
-{
-  "deviceId": "virpil:3344:83e8",
-  "zone": "grip",
-  "color": "#ff0000",
-  "effect": "static",
-  "brightness": 1
-}
+```
+02 67 00 00 00 83 83 83 83 83 83 83 83 83 83 83 83 83 83 83 83 83 83 83 83 83 83 83 83 83 83 83 83 83 83 83 83 F0
 ```
 
-Add a second `rgb.set` with `"deviceId": "virpil:3344:43e8"` for the right stick. Ids are **lowercase** (`83e8`, not `83E8`). `effect` must be `"static"` for a solid color (omitting it used to default to `pulse`). Aliases: `device` / `device_id`, `r`/`g`/`b` (0–255 or `"FF"`), `led: 1` → zone `led-1`. **Save** the workflow before **Test** — Test runs the stored copy.
-4. If the device appears but stays dark: MI_01 is missing or HidHide blocked the write — the Studio stub reason / apply error names MI_01. The workflow log shows `unknown RGB device` if discover was skipped.
+StarCore now calls `HidD_SetFeature` with **exactly 38 bytes** (same as `vpc_led_native.py`), not hidapi’s padded FeatureReportByteLength. If the stick is listed but dark: MI_01 missing / HidHide, or the Studio device is still **keyboard**.
 
 ## Tests
 

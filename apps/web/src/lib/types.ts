@@ -149,6 +149,8 @@ export interface RgbDevice {
   stubReason?: string | null;
   stub_reason?: string | null;
   zones: Array<string | RgbZone>;
+  hidPaths?: string[];
+  hid_paths?: string[];
   current: {
     kind: string;
     color: string;
@@ -175,6 +177,27 @@ export interface LightingSnapshot {
   bridges: LightingBridge[];
 }
 
+export interface ParamField {
+  key: string;
+  label: string;
+  control: string;
+  required?: boolean;
+  options?: string[];
+}
+
+export interface ActionSchema {
+  kind: string;
+  label: string;
+  module: string;
+  params: ParamField[];
+}
+
+export interface ActionSchemaBundle {
+  actions: ActionSchema[];
+  triggers: ActionSchema[];
+  conditions: ActionSchema[];
+}
+
 export interface ModuleInfo {
   id: string;
   kind: string;
@@ -184,6 +207,9 @@ export interface ModuleInfo {
   status: string;
   implemented: boolean;
   capabilities: { id: string; kind: string; implemented: boolean }[];
+  action_schemas?: ActionSchema[];
+  trigger_schemas?: ActionSchema[];
+  condition_schemas?: ActionSchema[];
 }
 
 export interface DashboardWidget {

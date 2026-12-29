@@ -1,5 +1,5 @@
 import { apiUrl } from "./core";
-import type { Dashboard, Workflow } from "./types";
+import type { ActionSchemaBundle, Dashboard, Workflow } from "./types";
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(apiUrl(path), {
@@ -25,6 +25,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   health: () => req("/api/health"),
   modules: () => req("/api/modules"),
+  actionSchema: () => req<ActionSchemaBundle>("/api/action-schema"),
   telemetry: () => req("/api/telemetry"),
   catalog: () => req("/api/telemetry/catalog"),
   patchSim: (fields: Record<string, unknown>) =>
@@ -61,6 +62,17 @@ export const api = {
     req("/api/lighting/preview", { method: "POST", body: JSON.stringify(body) }),
   resetLighting: () => req("/api/lighting/reset", { method: "POST" }),
   discoverLighting: () => req("/api/lighting/discover", { method: "POST" }),
+  virpilRaw: (body: { deviceId?: string; hex?: string }) =>
+    req<{
+      ok: boolean;
+      deviceId?: string;
+      path?: string;
+      hex?: string;
+      bytes?: number;
+      pythonRedHex?: string;
+      matchesPythonRed?: boolean;
+      error?: string | null;
+    }>("/api/lighting/virpil/raw", { method: "POST", body: JSON.stringify(body) }),
   dashboard: (id: string) => req<Dashboard>(`/api/dashboards/${id}`),
   saveDashboard: (id: string, dash: Dashboard) =>
     req<Dashboard>(`/api/dashboards/${id}`, { method: "PUT", body: JSON.stringify(dash) }),

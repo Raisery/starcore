@@ -13,10 +13,11 @@ export function LightingStudio() {
   const refreshLighting = useApp((s) => s.refreshLighting);
   const implemented = lighting.filter((d) => d.implemented);
   const stubs = lighting.filter((d) => !d.implemented);
-  const [deviceId, setDeviceId] = useState(implemented[0]?.id ?? "keyboard");
-  const [zone, setZone] = useState("");
-  const [color, setColor] = useState("#22d3ee");
-  const [effect, setEffect] = useState("pulse");
+  const [deviceId, setDeviceId] = useState("keyboard");
+  const [zone, setZone] = useState("grip");
+  const [color, setColor] = useState("#ff0000");
+  const [effect, setEffect] = useState("static");
+  const [rawLog, setRawLog] = useState("");
   const [openRgbHost, setOpenRgbHost] = useState("127.0.0.1:6742");
   const [wledHosts, setWledHosts] = useState("");
   const [busy, setBusy] = useState(false);
@@ -32,6 +33,11 @@ export function LightingStudio() {
   }, []);
 
   useEffect(() => {
+    const virpil = implemented.find((d) => d.adapter === "virpil");
+    if (virpil && (deviceId === "keyboard" || !implemented.some((d) => d.id === deviceId))) {
+      setDeviceId(virpil.id);
+      return;
+    }
     if (!implemented.some((d) => d.id === deviceId) && implemented[0]) {
       setDeviceId(implemented[0].id);
     }
@@ -170,10 +176,57 @@ export function LightingStudio() {
         >
           {t.light.preview}
         </Button>
+        <Button
+          variant="ghost"
+          onClick={() =>
+            void (async () => {
+              setBusy(true);
+              setMsg("");
+              try {
+                const out = await api.virpilRaw({
+                  deviceId: deviceId.startsWith("virpil:") ? deviceId : undefined,
+                });
+                const line = [
+                  out.ok ? "OK" : "FAIL",
+                  out.deviceId,
+                  `${out.bytes ?? 0} bytes`,
+                  out.path || "(no MI_01 path)",
+                  out.hex,
+                  out.matchesPythonRed ? "= Python FF,00,00" : `Python red: ${out.pythonRedHex ?? ""}`,
+                  out.error ?? "",
+                ]
+                  .filter(Boolean)
+                  .join("\n");
+                setRawLog(line);
+                setMsg(out.ok ? t.light.rawSent : (out.error ?? t.light.rawFailed));
+                await refreshLighting();
+              } catch (e) {
+                setMsg(e instanceof Error ? e.message : t.stub);
+              } finally {
+                setBusy(false);
+              }
+            })()
+          }
+        >
+          {t.light.sendRaw}
+        </Button>
         <Button variant="ghost" onClick={() => void api.resetLighting()}>
           {t.light.reset}
         </Button>
       </div>
+      {selected?.adapter === "virtual" && implemented.some((d) => d.adapter === "virpil") && (
+        <p className="text-xs text-orange-200">
+          {t.light.virtualSelected}
+        </p>
+      )}
+      {rawLog && (
+        <pre className="panel p-3 text-[11px] font-mono whitespace-pre-wrap break-all text-cyan-100/90">{rawLog}</pre>
+      )}
+      {(selected?.hidPaths ?? selected?.hid_paths ?? []).length > 0 && (
+        <p className="text-[11px] font-mono text-white/40 break-all">
+          HID: {(selected?.hidPaths ?? selected?.hid_paths ?? []).join(" | ")}
+        </p>
+      )}
       <div>
         <div className="hud-label mb-3">{t.light.virtual}</div>
         <RgbPreview devices={implemented.filter((d) => (d.adapter ?? "virtual") === "virtual")} />

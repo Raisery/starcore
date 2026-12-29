@@ -3,22 +3,11 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { LogList } from "@/components/LogList";
+import { ParamForm, TELEMETRY_FIELDS, defaultRgbParams } from "@/components/ParamForm";
 import { useT } from "@/i18n/useT";
 import { api } from "@/lib/api";
-import type { ActionSpec, ConditionNode, Trigger, Workflow } from "@/lib/types";
+import type { ActionSchema, ActionSchemaBundle, ActionSpec, ConditionNode, RgbDevice, Trigger, Workflow } from "@/lib/types";
 import { useApp } from "@/store/useApp";
-
-const FIELDS = [
-  "vehicle.state.flight.instruments.hydrogen_fuel",
-  "vehicle.state.flight.instruments.quantum_fuel",
-  "vehicle.state.flight.instruments.altitude",
-  "vehicle.state.flight.instruments.speed",
-  "vehicle.state.shields.level",
-  "vehicle.state.flight.state.is_landed",
-  "vehicle.state.flight.settings.ifcs_coupled.active",
-  "game.state",
-  "actor.vitals.oxygen.current",
-];
 
 export function Workflows() {
   const t = useT();
@@ -93,11 +82,18 @@ function Editor({ wf }: { wf: Workflow }) {
   const t = useT();
   const refresh = useApp((s) => s.refreshWorkflows);
   const nav = useNavigate();
+  const lighting = useApp((s) => s.lighting);
+  const refreshLighting = useApp((s) => s.refreshLighting);
   const [draft, setDraft] = useState<Workflow>(wf);
   const [msg, setMsg] = useState("");
+  const [schemas, setSchemas] = useState<ActionSchemaBundle | null>(null);
   useEffect(() => {
     setDraft(wf);
   }, [wf]);
+  useEffect(() => {
+    void api.actionSchema().then(setSchemas).catch(() => setSchemas(null));
+    void refreshLighting();
+  }, [refreshLighting]);
 
   const save = async () => {
     await api.saveWorkflow(draft);
@@ -253,25 +249,34 @@ function Editor({ wf }: { wf: Workflow }) {
           value={draft.trigger.type}
           onChange={(e) => setDraft({ ...draft, trigger: triggerFrom(e.target.value) })}
         >
-          {[
-            "telemetryChange",
-            "gameStateChange",
-            "timer",
-            "manual",
-            "virtualButton",
-            "connect",
-            "disconnect",
-            "voice",
-            "hotasButton",
-            "keyboardShortcut",
-            "apiEvent",
-          ].map((ty) => (
-            <option key={ty} value={ty}>
-              {ty}
-              {["voice", "hotasButton", "keyboardShortcut", "apiEvent"].includes(ty) ? " (stub)" : ""}
+          {(schemas?.triggers?.length
+            ? schemas.triggers
+            : [
+                { kind: "telemetryChange", label: "telemetryChange", module: "workflows", params: [] },
+                { kind: "gameStateChange", label: "gameStateChange", module: "workflows", params: [] },
+                { kind: "timer", label: "timer", module: "workflows", params: [] },
+                { kind: "manual", label: "manual", module: "workflows", params: [] },
+                { kind: "virtualButton", label: "virtualButton", module: "workflows", params: [] },
+                { kind: "connect", label: "connect", module: "workflows", params: [] },
+                { kind: "disconnect", label: "disconnect", module: "workflows", params: [] },
+                { kind: "voice", label: "voice", module: "voice", params: [] },
+                { kind: "hotasButton", label: "hotasButton", module: "input", params: [] },
+                { kind: "keyboardShortcut", label: "keyboardShortcut", module: "input", params: [] },
+                { kind: "apiEvent", label: "apiEvent", module: "workflows", params: [] },
+              ]
+          ).map((s) => (
+            <option key={s.kind} value={s.kind}>
+              {s.label}
+              {s.module === "voice" || s.module === "input" ? " (stub)" : ""}
             </option>
           ))}
         </select>
+        <TriggerParams
+          trigger={draft.trigger}
+          schema={(schemas?.triggers ?? []).find((s) => s.kind === draft.trigger.type)}
+          onChange={(trigger) => setDraft({ ...draft, trigger })}
+          advancedLabel={{ show: t.wf.showJson, hide: t.wf.hideJson }}
+        />
       </Field>
       <div>
         <div className="flex justify-between mb-2">
@@ -293,17 +298,27 @@ function Editor({ wf }: { wf: Workflow }) {
             {t.wf.addCond}
           </Button>
         </div>
-        <ConditionEditor node={draft.conditions} onChange={(conditions) => setDraft({ ...draft, conditions })} />
+        <ConditionEditor
+          node={draft.conditions}
+          onChange={(conditions) => setDraft({ ...draft, conditions })}
+          schemas={schemas?.conditions ?? []}
+        />
       </div>
       <ActionList
         title={t.wf.actions}
         actions={draft.actions}
         onChange={(actions) => setDraft({ ...draft, actions })}
+        schemas={schemas?.actions ?? []}
+        lighting={lighting}
+        advancedLabel={{ show: t.wf.showJson, hide: t.wf.hideJson }}
       />
       <ActionList
         title={t.wf.onExit}
         actions={draft.on_exit_actions}
         onChange={(on_exit_actions) => setDraft({ ...draft, on_exit_actions })}
+        schemas={schemas?.actions ?? []}
+        lighting={lighting}
+        advancedLabel={{ show: t.wf.showJson, hide: t.wf.hideJson }}
       />
     </div>
   );
@@ -314,12 +329,41 @@ function asGroup(node: ConditionNode): { kind: "group"; op: "and" | "or"; childr
   return { kind: "group", op: "and", children: [node] };
 }
 
+function TriggerParams({
+  trigger,
+  schema,
+  onChange,
+  advancedLabel,
+}: {
+  trigger: Trigger;
+  schema: ActionSchema | undefined;
+  onChange: (t: Trigger) => void;
+  advancedLabel: { show: string; hide: string };
+}) {
+  if (!schema || schema.params.length === 0) return null;
+  const params = { ...(trigger as unknown as Record<string, unknown>) };
+  delete params.type;
+  return (
+    <div className="mt-2">
+      <ParamForm
+        schema={schema}
+        params={params}
+        devices={[]}
+        advancedLabel={advancedLabel}
+        onChange={(next) => onChange({ type: trigger.type, ...next } as Trigger)}
+      />
+    </div>
+  );
+}
+
 function ConditionEditor({
   node,
   onChange,
+  schemas,
 }: {
   node: ConditionNode;
   onChange: (n: ConditionNode) => void;
+  schemas: ActionSchema[];
 }) {
   if (node.kind === "group") {
     return (
@@ -337,6 +381,7 @@ function ConditionEditor({
             <div className="flex-1">
               <ConditionEditor
                 node={c}
+                schemas={schemas}
                 onChange={(n) => {
                   const children = [...node.children];
                   children[i] = n;
@@ -378,17 +423,32 @@ function ConditionEditor({
   }
   if (node.kind === "not") {
     return (
-      <div className="border border-white/10 p-2 rounded">
+      <div className="border border-white/10 p-2 rounded space-y-2">
         NOT
-        <ConditionEditor node={node.child} onChange={(child) => onChange({ kind: "not", child })} />
+        <ConditionEditor node={node.child} schemas={schemas} onChange={(child) => onChange({ kind: "not", child })} />
       </div>
     );
   }
+  const kinds = ["compare", "inList", "changed"] as const;
+  const kindSelect = (
+    <select
+      className="input w-36"
+      value={node.kind}
+      onChange={(e) => onChange(conditionFrom(e.target.value, node))}
+    >
+      {kinds.map((k) => (
+        <option key={k} value={k}>
+          {schemas.find((s) => s.kind === k)?.label ?? k}
+        </option>
+      ))}
+    </select>
+  );
   if (node.kind === "compare") {
     return (
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-[9rem_1fr_6rem_1fr] gap-2 items-center">
+        {kindSelect}
         <select className="input" value={node.field} onChange={(e) => onChange({ ...node, field: e.target.value })}>
-          {FIELDS.map((f) => (
+          {TELEMETRY_FIELDS.map((f) => (
             <option key={f} value={f}>
               {f}
             </option>
@@ -410,25 +470,105 @@ function ConditionEditor({
           value={String(node.value ?? "")}
           onChange={(e) => {
             const raw = e.target.value;
-            const num = Number(raw);
-            onChange({ ...node, value: Number.isNaN(num) || raw === "" ? raw : num });
+            const n = Number(raw);
+            onChange({ ...node, value: Number.isNaN(n) || raw === "" ? raw : n });
           }}
         />
+      </div>
+    );
+  }
+  if (node.kind === "inList") {
+    return (
+      <div className="grid grid-cols-[9rem_1fr_1fr] gap-2 items-center">
+        {kindSelect}
+        <select className="input" value={node.field} onChange={(e) => onChange({ ...node, field: e.target.value })}>
+          {TELEMETRY_FIELDS.map((f) => (
+            <option key={f} value={f}>
+              {f}
+            </option>
+          ))}
+        </select>
+        <input
+          className="input"
+          placeholder="a, b, c"
+          value={node.values.map((v) => String(v)).join(", ")}
+          onChange={(e) =>
+            onChange({
+              ...node,
+              values: e.target.value.split(",").map((s) => {
+                const raw = s.trim();
+                const n = Number(raw);
+                return raw === "" || Number.isNaN(n) ? raw : n;
+              }),
+            })
+          }
+        />
+      </div>
+    );
+  }
+  if (node.kind === "changed") {
+    return (
+      <div className="grid grid-cols-[9rem_1fr] gap-2 items-center">
+        {kindSelect}
+        <select className="input" value={node.field} onChange={(e) => onChange({ ...node, field: e.target.value })}>
+          {TELEMETRY_FIELDS.map((f) => (
+            <option key={f} value={f}>
+              {f}
+            </option>
+          ))}
+        </select>
       </div>
     );
   }
   return <pre className="text-xs">{JSON.stringify(node)}</pre>;
 }
 
+function conditionFrom(kind: string, prev: ConditionNode): ConditionNode {
+  const field =
+    "field" in prev && typeof prev.field === "string"
+      ? prev.field
+      : "vehicle.state.flight.instruments.hydrogen_fuel";
+  if (kind === "inList") return { kind: "inList", field, values: [] };
+  if (kind === "changed") return { kind: "changed", field };
+  if (kind === "compare") {
+    return {
+      kind: "compare",
+      field,
+      op: "lt",
+      value: "value" in prev ? prev.value : 0.1,
+    };
+  }
+  return defaultCompare();
+}
+
 function ActionList({
   title,
   actions,
   onChange,
+  schemas,
+  lighting,
+  advancedLabel,
 }: {
   title: string;
   actions: ActionSpec[];
   onChange: (a: ActionSpec[]) => void;
+  schemas: ActionSchema[];
+  lighting: RgbDevice[];
+  advancedLabel: { show: string; hide: string };
 }) {
+  const kinds = schemas.length
+    ? schemas.map((s) => s.kind)
+    : [
+        "audio.play",
+        "rgb.set",
+        "rgb.restore",
+        "notify.show",
+        "dashboard.notify",
+        "wait",
+        "workflow.run",
+        "voice.speak",
+        "sc.trigger_game_action",
+      ];
   return (
     <div>
       <div className="flex justify-between mb-2">
@@ -439,89 +579,72 @@ function ActionList({
           onClick={() =>
             onChange([
               ...actions,
-              { id: crypto.randomUUID(), kind: "notify.show", delay_ms: 0, params: { title: "Alert", body: "" } },
+              {
+                id: crypto.randomUUID(),
+                kind: "notify.show",
+                delay_ms: 0,
+                params: defaultActionParams("notify.show", lighting),
+              },
             ])
           }
         >
           +
         </Button>
       </div>
-      <ul className="space-y-2">
-        {actions.map((a, i) => (
-          <li key={a.id} className="grid grid-cols-[160px_1fr_auto] gap-2 items-start">
-            <select
-              className="input"
-              value={a.kind}
-              onChange={(e) => {
-                const kind = e.target.value;
-                const next = [...actions];
-                next[i] = { ...a, kind, params: defaultActionParams(kind) };
-                onChange(next);
-              }}
-            >
-              {[
-                "audio.play",
-                "rgb.set",
-                "rgb.restore",
-                "notify.show",
-                "dashboard.notify",
-                "wait",
-                "workflow.run",
-                "voice.speak",
-                "sc.trigger_game_action",
-              ].map((k) => (
-                <option key={k} value={k}>
-                  {k}
-                  {k === "voice.speak"
-                    ? " (stub)"
-                    : k === "sc.trigger_game_action"
-                      ? " (player intent only)"
-                      : ""}
-                </option>
-              ))}
-            </select>
-            <textarea
-              className="input font-mono text-xs h-20"
-              value={JSON.stringify(a.params)}
-              onChange={(e) => {
-                try {
+      <ul className="space-y-3">
+        {actions.map((a, i) => {
+          const schema = schemas.find((s) => s.kind === a.kind);
+          return (
+            <li key={a.id} className="rounded-lg border border-cyan-400/15 p-3 space-y-2">
+              <div className="flex gap-2 items-start">
+                <select
+                  className="input w-56"
+                  value={a.kind}
+                  onChange={(e) => {
+                    const kind = e.target.value;
+                    const next = [...actions];
+                    next[i] = { ...a, kind, params: defaultActionParams(kind, lighting) };
+                    onChange(next);
+                  }}
+                >
+                  {kinds.map((k) => (
+                    <option key={k} value={k}>
+                      {schemas.find((s) => s.kind === k)?.label ?? k}
+                      {k === "voice.speak"
+                        ? " (stub)"
+                        : k === "sc.trigger_game_action"
+                          ? " (player intent)"
+                          : ""}
+                    </option>
+                  ))}
+                </select>
+                <button className="text-white/30 ml-auto" onClick={() => onChange(actions.filter((_, j) => j !== i))}>
+                  ×
+                </button>
+              </div>
+              <ParamForm
+                schema={schema}
+                params={a.params}
+                devices={lighting}
+                advancedLabel={advancedLabel}
+                onChange={(params) => {
                   const next = [...actions];
-                  next[i] = { ...a, params: JSON.parse(e.target.value) as Record<string, unknown> };
+                  next[i] = { ...a, params };
                   onChange(next);
-                } catch {
-                  /* keep typing */
-                }
-              }}
-            />
-            <button
-              className="text-white/30"
-              onClick={() => onChange(actions.filter((_, j) => j !== i))}
-            >
-              ×
-            </button>
-          </li>
-        ))}
+                }}
+              />
+            </li>
+          );
+        })}
       </ul>
-      {actions.some((a) => a.kind === "rgb.set") && (
-        <p className="text-[11px] text-white/40 mt-2 font-mono">
-          rgb.set: {"{"}"deviceId":"virpil:3344:83e8","zone":"grip","color":"#ff0000","effect":"static","brightness":1{"}"} —
-          Save, then Test. Ids are lowercase. Right stick: virpil:3344:43e8.
-        </p>
-      )}
     </div>
   );
 }
 
-function defaultActionParams(kind: string): Record<string, unknown> {
+function defaultActionParams(kind: string, lighting: RgbDevice[]): Record<string, unknown> {
   switch (kind) {
     case "rgb.set":
-      return {
-        deviceId: "virpil:3344:83e8",
-        zone: "grip",
-        color: "#ff0000",
-        effect: "static",
-        brightness: 1,
-      };
+      return defaultRgbParams(lighting);
     case "rgb.restore":
     case "rgb.clear":
       return {};

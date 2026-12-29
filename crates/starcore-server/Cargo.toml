@@ -31,3 +31,9 @@ tokio-util.workspace = true
 # (not on this CI image). Windows uses the pure-Rust `windows-native` backend.
 [target.'cfg(windows)'.dependencies]
 hidapi = { version = "=2.6.3", default-features = false, features = ["windows-native"] }
+windows-sys = { version = "0.48", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_Devices_HumanInterfaceDevice",
+] }

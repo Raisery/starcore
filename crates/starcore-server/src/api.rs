@@ -55,6 +55,39 @@ pub async fn get_modules(State(state): State<Arc<AppState>>) -> impl IntoRespons
     Json(state.modules.list().await)
 }
 
+pub async fn get_action_schema(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let snap = state.lighting.snapshot();
+    let mut devices: Vec<String> = snap
+        .devices
+        .iter()
+        .filter(|d| d.implemented)
+        .map(|d| d.id.clone())
+        .collect();
+    devices.sort();
+    let mut actions = crate::action_schema::all_actions();
+    if let Some(rgb) = actions.iter_mut().find(|s| s.kind == "rgb.set") {
+        if let Some(dev) = rgb.params.iter_mut().find(|p| p.key == "deviceId") {
+            dev.options = devices;
+        }
+        let mut zones: Vec<String> = snap
+            .devices
+            .iter()
+            .filter(|d| d.implemented)
+            .flat_map(|d| d.zones.iter().map(|z| z.id.clone()))
+            .collect();
+        zones.sort();
+        zones.dedup();
+        if let Some(zone) = rgb.params.iter_mut().find(|p| p.key == "zone") {
+            zone.options = zones;
+        }
+    }
+    Json(json!({
+        "actions": actions,
+        "triggers": crate::action_schema::trigger_schemas(),
+        "conditions": crate::action_schema::condition_schemas(),
+    }))
+}
+
 pub async fn get_telemetry(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     Json(state.snapshot().await)
 }
@@ -336,6 +369,22 @@ pub async fn discover_lighting(State(state): State<Arc<AppState>>) -> impl IntoR
     state.lighting.configure(&state.lighting_config());
     state.lighting.discover().await;
     Json(state.lighting.snapshot())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VirpilRawBody {
+    pub device_id: Option<String>,
+    pub hex: Option<String>,
+}
+
+/// Send the 38-byte VPC Feature packet (`vpc_led_native.build_report`). Returns path + hex.
+pub async fn virpil_raw(State(state): State<Arc<AppState>>, Json(body): Json<VirpilRawBody>) -> impl IntoResponse {
+    let trace = state
+        .lighting
+        .send_virpil_raw(body.device_id.as_deref(), body.hex.as_deref())
+        .await;
+    Json(trace)
 }
 
 pub async fn get_dashboard(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> ApiResult<Json<Value>> {

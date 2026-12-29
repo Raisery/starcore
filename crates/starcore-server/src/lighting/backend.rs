@@ -17,6 +17,32 @@ pub trait LightingBackend: Send + Sync {
         effect: &AppliedEffect,
         frame_rgb: [u8; 3],
     ) -> Result<(), CoreError>;
+
+    /// Last VIRPIL HID send (path + 38-byte hex). Other adapters leave this empty.
+    fn last_hid_trace(&self) -> Option<VirpilSendTrace> {
+        None
+    }
+
+    /// Send a raw 38-byte Feature report (Lighting Studio debug). Default: unsupported.
+    async fn send_hid_report(&self, _handle: &DeviceHandle, _report: &[u8]) -> Result<(), CoreError> {
+        Err(CoreError::msg(
+            "raw HID report is only implemented for the VIRPIL adapter",
+        ))
+    }
+}
+
+/// One HidD_SetFeature attempt, for Lighting Studio debug.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct VirpilSendTrace {
+    pub ok: bool,
+    pub device_id: String,
+    pub path: String,
+    pub hex: String,
+    pub bytes: usize,
+    pub python_red_hex: String,
+    pub matches_python_red: bool,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone)]

@@ -1,3 +1,4 @@
+mod action_schema;
 mod adapters;
 mod api;
 mod app;
@@ -227,6 +228,7 @@ pub async fn serve_notifying(
     let api = Router::new()
         .route("/api/health", get(api::health))
         .route("/api/modules", get(api::get_modules))
+        .route("/api/action-schema", get(api::get_action_schema))
         .route("/api/telemetry", get(api::get_telemetry))
         .route("/api/telemetry/catalog", get(api::get_catalog))
         .route("/api/telemetry/sim", axum::routing::patch(api::patch_sim))
@@ -253,6 +255,7 @@ pub async fn serve_notifying(
         .route("/api/lighting/preview", post(api::preview_lighting))
         .route("/api/lighting/reset", post(api::reset_lighting))
         .route("/api/lighting/discover", post(api::discover_lighting))
+        .route("/api/lighting/virpil/raw", post(api::virpil_raw))
         .route("/api/dashboards/:id", get(api::get_dashboard).put(api::put_dashboard))
         .route("/api/settings", get(api::get_settings).put(api::put_settings))
         .route("/api/devices", get(api::get_devices))
