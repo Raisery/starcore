@@ -178,6 +178,37 @@ pub struct VehiclePowerState {
     pub shield_emitters: bool,
 }
 
+impl VehiclePowerState {
+    /// Documented on/off groups, all powered — simulator preview default.
+    pub fn all_on() -> Self {
+        Self {
+            powerplants: true,
+            engines: true,
+            weapons: true,
+            coolers: true,
+            life_support: true,
+            gravity_generators: true,
+            sensors: true,
+            shield_generators: true,
+            shield_emitters: true,
+        }
+    }
+
+    pub fn groups(&self) -> [(&'static str, bool); 9] {
+        [
+            ("powerplants", self.powerplants),
+            ("engines", self.engines),
+            ("weapons", self.weapons),
+            ("coolers", self.coolers),
+            ("life_support", self.life_support),
+            ("gravity_generators", self.gravity_generators),
+            ("sensors", self.sensors),
+            ("shield_generators", self.shield_generators),
+            ("shield_emitters", self.shield_emitters),
+        ]
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VehicleMasterModeState {
     pub mode: String,
@@ -594,9 +625,40 @@ pub fn field_catalog() -> Vec<FieldDescriptor> {
         desc("vehicle.state.flight.instruments.atmospheric_density", FieldType::Number, Some("kg/m³"), "Atmospheric density", true),
         desc("vehicle.state.flight.instruments.heading", FieldType::Number, Some("deg"), "Compass heading 0–360", true),
         desc("vehicle.state.flight.instruments.boost.engaged", FieldType::Bool, None, "Afterburner engaged", false),
+        desc("vehicle.state.flight.instruments.boost.output", FieldType::Number, Some("ratio"), "Afterburner thrust output 0.0–1.0", false),
         desc("vehicle.state.flight.instruments.boost.reserves", FieldType::Number, Some("ratio"), "Afterburner reserves 0.0–1.0", false),
+        desc("vehicle.state.flight.instruments.boost.critical", FieldType::Bool, None, "Afterburner reserves below critical threshold", false),
+        desc("vehicle.state.flight.instruments.g_meter.current", FieldType::Number, Some("G"), "Current G-force", false),
+        desc("vehicle.state.flight.instruments.g_meter.max", FieldType::Number, Some("G"), "Peak G-force (resets with v_ifcs_reset_gmeter_max)", false),
+        desc("vehicle.state.power.powerplants", FieldType::Bool, None, "Powerplant reactors powered", true),
+        desc("vehicle.state.power.engines", FieldType::Bool, None, "Main engines powered", true),
+        desc("vehicle.state.power.weapons", FieldType::Bool, None, "Weapon systems powered", true),
+        desc("vehicle.state.power.coolers", FieldType::Bool, None, "Cooling systems powered", true),
+        desc("vehicle.state.power.life_support", FieldType::Bool, None, "Life support powered", true),
+        desc("vehicle.state.power.gravity_generators", FieldType::Bool, None, "Gravity generators powered", true),
+        desc("vehicle.state.power.sensors", FieldType::Bool, None, "Radar and sensor arrays powered", true),
+        desc("vehicle.state.power.shield_generators", FieldType::Bool, None, "Shield generators powered", true),
+        desc("vehicle.state.power.shield_emitters", FieldType::Bool, None, "Shield emitters powered", true),
+        desc("vehicle.state.doors.open_state", FieldType::Enum, None, "VehicleDoorState DoorOpenState", false),
+        desc("vehicle.state.doors.lock_state", FieldType::Enum, None, "VehicleDoorState DoorLockState", false),
+        desc("vehicle.state.annunciators.pwr", FieldType::Enum, None, "Warning panel power system", false),
+        desc("vehicle.state.annunciators.wpn", FieldType::Enum, None, "Warning panel weapon system", false),
+        desc("vehicle.state.annunciators.thr", FieldType::Enum, None, "Warning panel thruster system", false),
+        desc("vehicle.state.annunciators.shld", FieldType::Enum, None, "Warning panel shield system", false),
+        desc("vehicle.state.annunciators.cool", FieldType::Enum, None, "Warning panel cooling system", false),
+        desc("vehicle.state.annunciators.qdrv", FieldType::Enum, None, "Warning panel quantum drive", false),
+        desc("vehicle.state.annunciators.radr", FieldType::Enum, None, "Warning panel radar / sensors", false),
+        desc("vehicle.state.annunciators.prox", FieldType::Enum, None, "Warning panel proximity alert", false),
+        desc("vehicle.state.annunciators.hit", FieldType::Enum, None, "Warning panel incoming projectile hit", false),
+        desc("vehicle.state.annunciators.misl", FieldType::Enum, None, "Warning panel incoming missile", false),
         desc("vehicle.state.master_mode.mode", FieldType::Enum, None, "VehicleMasterMode enum name", false),
+        desc("vehicle.state.master_mode.spooled", FieldType::Bool, None, "Master mode finished spooling", false),
         desc("vehicle.state.quantum_travel.state", FieldType::Enum, None, "QuantumTravelState enum name", false),
+        desc("vehicle.state.quantum_travel.spool_ratio", FieldType::Number, Some("ratio"), "Quantum drive spool 0.0–1.0", false),
+        desc("vehicle.state.quantum_travel.calibration_ratio", FieldType::Number, Some("ratio"), "Quantum calibration 0.0–1.0", false),
+        desc("vehicle.state.quantum_travel.eta_seconds", FieldType::Number, Some("s"), "Quantum travel ETA", false),
+        desc("vehicle.state.quantum_travel.remaining_distance_m", FieldType::Number, Some("m"), "Remaining quantum travel distance", false),
+        desc("vehicle.state.quantum_travel.destination.display_name", FieldType::String, None, "Quantum destination display name", false),
         desc("actor.vitals.health.current", FieldType::Number, None, "Actor health current", true),
         desc("actor.vitals.health.max", FieldType::Number, None, "Actor health max", true),
         desc("actor.vitals.oxygen.current", FieldType::Number, None, "Blood oxygen current", true),
@@ -612,7 +674,14 @@ pub fn field_catalog() -> Vec<FieldDescriptor> {
         desc("actor.state.seat_name", FieldType::String, None, "Seat name while seated", false),
         desc("actor.state.player_name", FieldType::String, None, "Player handle", false),
         desc("actor.state.uec_balance", FieldType::Number, Some("aUEC"), "United Earth Credits balance", false),
+        desc("weapons.preset_index", FieldType::Number, None, "Active weapon preset group index (0-based)", false),
         desc("weapons.preset_name", FieldType::String, None, "Active weapon preset group name", false),
+        desc("actor.environment.external_temperature", FieldType::Number, Some("°C"), "External temperature at the player", false),
+        desc("actor.environment.ambient_radiation_rate", FieldType::Number, None, "Ambient radiation rate", false),
+        desc("actor.environment.breathable_atmosphere", FieldType::Bool, None, "Breathable atmosphere at the player", false),
+        desc("actor.state.operator_mode", FieldType::Enum, None, "ActorOperatorMode enum name while seated", false),
+        desc("actor.state.tracked_contract.details.title", FieldType::String, None, "Tracked contract title (latched per revision)", false),
+        desc("actor.state.location.armistice_zone", FieldType::Bool, None, "Player is inside an armistice zone", false),
         desc("turret.light_amplification", FieldType::Bool, None, "Turret night vision (present when operating a manned turret)", false),
         desc("force_feedback.gunfire", FieldType::Number, None, "Weapon fire recoil intensity (official docs: force_feedback is not filled yet)", false),
         desc("force_feedback.stick_shaker", FieldType::Number, None, "Stick shaker intensity (official docs: force_feedback is not filled yet)", false),

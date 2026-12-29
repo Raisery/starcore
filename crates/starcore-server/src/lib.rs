@@ -122,8 +122,12 @@ pub async fn serve_notifying(
     }
     engine.replace_all(workflows).await;
 
-    if store.get_dashboard("main").ok().flatten().is_none() {
-        let _ = store.save_dashboard("main", &seed::default_dashboard());
+    for preset in seed::default_presets() {
+        if let Some(id) = preset.get("id").and_then(|v| v.as_str()) {
+            if store.get_dashboard(id).ok().flatten().is_none() {
+                let _ = store.save_dashboard(id, &preset);
+            }
+        }
     }
     if store.get_kv("settings").ok().flatten().is_none() {
         let _ = store.set_kv("settings", &seed::default_settings().to_string());
@@ -256,7 +260,14 @@ pub async fn serve_notifying(
         .route("/api/lighting/reset", post(api::reset_lighting))
         .route("/api/lighting/discover", post(api::discover_lighting))
         .route("/api/lighting/virpil/raw", post(api::virpil_raw))
-        .route("/api/dashboards/:id", get(api::get_dashboard).put(api::put_dashboard))
+        .route("/api/mfd/catalog", get(api::get_mfd_catalog))
+        .route("/api/dashboards", get(api::list_dashboards).post(api::create_dashboard))
+        .route(
+            "/api/dashboards/:id",
+            get(api::get_dashboard)
+                .put(api::put_dashboard)
+                .delete(api::delete_dashboard),
+        )
         .route("/api/settings", get(api::get_settings).put(api::put_settings))
         .route("/api/devices", get(api::get_devices))
         .route("/api/profiles", get(api::get_profiles).put(api::put_profiles))

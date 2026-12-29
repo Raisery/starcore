@@ -9,8 +9,8 @@ use starcore_core::error::CoreError;
 use starcore_core::telemetry::{
     ActorFrame, ActorVitals, FrameHeader, GameFrame, Gauge, TelemetryAdapter, TelemetryMeta,
     TelemetryPatch, TelemetrySnapshot, TelemetrySource, VehicleFlight, VehicleFlightInstruments,
-    VehicleFlightState, VehicleFrame, VehicleShields, VehicleState, default_flight_settings,
-    is_known_sim_path,
+    VehicleFlightState, VehicleFrame, VehiclePowerState, VehicleShields, VehicleState,
+    default_flight_settings, is_known_sim_path,
 };
 
 #[derive(Clone)]
@@ -141,7 +141,7 @@ pub fn default_snapshot() -> TelemetrySnapshot {
                     },
                 }),
                 doors: None,
-                power: None,
+                power: Some(VehiclePowerState::all_on()),
                 master_mode: None,
                 quantum_travel: None,
             },
@@ -229,6 +229,32 @@ fn apply_path(snap: &mut TelemetrySnapshot, path: &str, value: &Value) -> Result
                         sh.faces.resize(idx + 1, 1.0);
                     }
                     sh.faces[idx] = json_f64(value)?.clamp(0.0, 1.0);
+                }
+            }
+        }
+        "vehicle.state.power.powerplants"
+        | "vehicle.state.power.engines"
+        | "vehicle.state.power.weapons"
+        | "vehicle.state.power.coolers"
+        | "vehicle.state.power.life_support"
+        | "vehicle.state.power.gravity_generators"
+        | "vehicle.state.power.sensors"
+        | "vehicle.state.power.shield_generators"
+        | "vehicle.state.power.shield_emitters" => {
+            let flag = json_bool(value)?;
+            if let Some(s) = vehicle_state(snap) {
+                let p = s.power.get_or_insert_with(VehiclePowerState::all_on);
+                match path {
+                    "vehicle.state.power.powerplants" => p.powerplants = flag,
+                    "vehicle.state.power.engines" => p.engines = flag,
+                    "vehicle.state.power.weapons" => p.weapons = flag,
+                    "vehicle.state.power.coolers" => p.coolers = flag,
+                    "vehicle.state.power.life_support" => p.life_support = flag,
+                    "vehicle.state.power.gravity_generators" => p.gravity_generators = flag,
+                    "vehicle.state.power.sensors" => p.sensors = flag,
+                    "vehicle.state.power.shield_generators" => p.shield_generators = flag,
+                    "vehicle.state.power.shield_emitters" => p.shield_emitters = flag,
+                    _ => {}
                 }
             }
         }

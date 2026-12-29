@@ -11,6 +11,13 @@ const SH = "vehicle.state.shields.level";
 const OXY = "actor.vitals.oxygen.current";
 const GEAR = "vehicle.state.flight.state.gear";
 const COUPLED = "vehicle.state.flight.settings.ifcs_coupled.active";
+const FACE0 = "vehicle.state.shields.faces.0";
+const FACE1 = "vehicle.state.shields.faces.1";
+const FACE2 = "vehicle.state.shields.faces.2";
+const FACE3 = "vehicle.state.shields.faces.3";
+const PWR = "vehicle.state.power.powerplants";
+const ENG = "vehicle.state.power.engines";
+const WPN = "vehicle.state.power.weapons";
 
 export function SimPanel() {
   const t = useT();
@@ -75,7 +82,23 @@ export function SimPanel() {
         max={1}
         step={0.01}
         value={num(SH)}
-        onChange={(v) => void patchSim({ [SH]: v })}
+        onChange={(v) =>
+          void patchSim({
+            [SH]: v,
+            [FACE0]: v,
+            [FACE1]: v,
+            [FACE2]: v,
+            [FACE3]: v,
+          })
+        }
+      />
+      <Slider
+        label={`Shield front ${pct(num(FACE0, num(SH)))}`}
+        min={0}
+        max={1}
+        step={0.01}
+        value={num(FACE0, num(SH))}
+        onChange={(v) => void patchSim({ [FACE0]: v })}
       />
       <Slider
         label={`${t.sim.oxygen} ${Math.round(num(OXY, 100))}`}
@@ -104,6 +127,30 @@ export function SimPanel() {
           type="checkbox"
           checked={Boolean(getPath(telemetry, COUPLED))}
           onChange={(e) => void patchSim({ [COUPLED]: e.target.checked })}
+        />
+      </label>
+      <label className="flex items-center justify-between text-sm">
+        <span>{t.sim.powerplants}</span>
+        <input
+          type="checkbox"
+          checked={Boolean(getPath(telemetry, PWR))}
+          onChange={(e) => void patchSim({ [PWR]: e.target.checked })}
+        />
+      </label>
+      <label className="flex items-center justify-between text-sm">
+        <span>{t.sim.engines}</span>
+        <input
+          type="checkbox"
+          checked={Boolean(getPath(telemetry, ENG))}
+          onChange={(e) => void patchSim({ [ENG]: e.target.checked })}
+        />
+      </label>
+      <label className="flex items-center justify-between text-sm">
+        <span>{t.sim.weaponsPwr}</span>
+        <input
+          type="checkbox"
+          checked={Boolean(getPath(telemetry, WPN))}
+          onChange={(e) => void patchSim({ [WPN]: e.target.checked })}
         />
       </label>
       <button

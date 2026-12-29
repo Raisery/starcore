@@ -177,6 +177,22 @@ impl Store {
             .transpose()
     }
 
+    pub fn list_dashboards(&self) -> Result<Vec<Value>, CoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare("SELECT json FROM dashboards ORDER BY json_extract(json, '$.name') COLLATE NOCASE, id")
+            .map_err(|e| CoreError::msg(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(|e| CoreError::msg(e.to_string()))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let json = row.map_err(|e| CoreError::msg(e.to_string()))?;
+            out.push(serde_json::from_str(&json).map_err(|e| CoreError::msg(e.to_string()))?);
+        }
+        Ok(out)
+    }
+
     pub fn save_dashboard(&self, id: &str, json: &Value) -> Result<(), CoreError> {
         let conn = self.conn.lock().unwrap();
         let s = serde_json::to_string(json).map_err(|e| CoreError::msg(e.to_string()))?;
@@ -187,6 +203,43 @@ impl Store {
         )
         .map_err(|e| CoreError::msg(e.to_string()))?;
         Ok(())
+    }
+
+    pub fn delete_dashboard(&self, id: &str) -> Result<bool, CoreError> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn
+            .execute("DELETE FROM dashboards WHERE id = ?1", params![id])
+            .map_err(|e| CoreError::msg(e.to_string()))?;
+        Ok(n > 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn tmp_store() -> Store {
+        let path = std::env::temp_dir().join(format!("starcore-mfd-test-{}.db", uuid::Uuid::new_v4()));
+        Store::open(&path).expect("open store")
+    }
+
+    #[test]
+    fn dashboards_list_save_delete() {
+        let store = tmp_store();
+        assert!(store.list_dashboards().unwrap().is_empty());
+        store
+            .save_dashboard("flight", &json!({"id": "flight", "name": "Flight", "widgets": []}))
+            .unwrap();
+        store
+            .save_dashboard("combat", &json!({"id": "combat", "name": "Combat", "widgets": []}))
+            .unwrap();
+        let list = store.list_dashboards().unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0]["id"], "combat");
+        assert!(store.delete_dashboard("combat").unwrap());
+        assert_eq!(store.list_dashboards().unwrap().len(), 1);
+        assert!(!store.delete_dashboard("missing").unwrap());
     }
 }
 
