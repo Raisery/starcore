@@ -188,7 +188,7 @@ export function WidgetView({
       );
     }
     case "shields":
-      return <ShieldSilhouette title={title} telemetry={telemetry} />;
+      return <ShieldMark title={title} telemetry={telemetry} />;
     case "power":
       return <PowerGauges title={title} power={telemetry?.vehicle?.state.power} />;
     case "doors": {
@@ -311,13 +311,26 @@ export function StubCard({ title, reason }: { title: string; reason?: string | n
   );
 }
 
-function shieldColor(v: number): string {
-  if (v <= 0.05) return "rgba(239,68,68,0.15)";
-  if (v < 0.35) return `rgba(249,115,22,${0.25 + v * 0.5})`;
-  return `rgba(34,211,238,${0.2 + v * 0.55})`;
+function shieldStroke(v: number): string {
+  if (v <= 0.05) return "#ef4444";
+  if (v < 0.35) return "#f97316";
+  return "#22d3ee";
 }
 
-function ShieldSilhouette({ title, telemetry }: { title: string; telemetry: TelemetrySnapshot | null }) {
+/** Arc on a circle. 0° is top, clockwise. */
+function circleArc(cx: number, cy: number, r: number, startDeg: number, endDeg: number): string {
+  const pt = (deg: number) => {
+    const rad = ((deg - 90) * Math.PI) / 180;
+    return [cx + r * Math.cos(rad), cy + r * Math.sin(rad)] as const;
+  };
+  const [x1, y1] = pt(startDeg);
+  const [x2, y2] = pt(endDeg);
+  const sweep = (endDeg - startDeg + 360) % 360;
+  const large = sweep > 180 ? 1 : 0;
+  return `M ${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2}`;
+}
+
+function ShieldMark({ title, telemetry }: { title: string; telemetry: TelemetrySnapshot | null }) {
   const sh = telemetry?.vehicle?.state.shields;
   if (!sh) {
     return <Unavailable title={title} label="shields" />;
@@ -329,6 +342,24 @@ function ShieldSilhouette({ title, telemetry }: { title: string; telemetry: Tele
   const left = n >= 4 ? faces[2] : n === 1 ? faces[0] : sh.level;
   const right = n >= 4 ? faces[3] : n === 1 ? faces[0] : sh.level;
   const layout = n === 1 ? "bubble" : n === 2 ? "front/back" : n >= 4 ? "quadrant" : "level";
+  const cx = 80;
+  const cy = 72;
+  const r = 46;
+
+  const arcs =
+    n >= 4
+      ? [
+          { d: circleArc(cx, cy, r, -45, 45), v: front },
+          { d: circleArc(cx, cy, r, 45, 135), v: right },
+          { d: circleArc(cx, cy, r, 135, 225), v: back },
+          { d: circleArc(cx, cy, r, 225, 315), v: left },
+        ]
+      : n === 2
+        ? [
+            { d: circleArc(cx, cy, r, -90, 90), v: front },
+            { d: circleArc(cx, cy, r, 90, 270), v: back },
+          ]
+        : null;
 
   return (
     <div className="panel h-full p-3 flex flex-col">
@@ -336,32 +367,33 @@ function ShieldSilhouette({ title, telemetry }: { title: string; telemetry: Tele
         <div className="hud-label">{title}</div>
         <span className="text-[10px] text-white/40 uppercase tracking-wider">{layout} · {pct(sh.level)}</span>
       </div>
-      <svg viewBox="0 0 160 140" className="flex-1 w-full min-h-[96px] mt-1" aria-label="Ship shield silhouette">
-        <defs>
-          <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
-            <feGaussianBlur stdDeviation="2.2" result="b" />
-            <feMerge>
-              <feMergeNode in="b" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
-        </defs>
-        {/* faces: front=top, back=bottom, left, right */}
-        <path d="M80 18 C110 28 128 48 132 70 C128 92 110 112 80 122 C50 112 32 92 28 70 C32 48 50 28 80 18 Z" fill="none" stroke={shieldColor(sh.level)} strokeWidth="7" opacity={0.35 + sh.level * 0.4} filter="url(#glow)" />
-        <path d="M80 18 C104 26 122 42 128 58 L80 70 L32 58 C38 42 56 26 80 18 Z" fill={shieldColor(front)} />
-        <path d="M80 122 C104 114 122 98 128 82 L80 70 L32 82 C38 98 56 114 80 122 Z" fill={shieldColor(back)} />
-        <path d="M28 70 C30 52 42 36 58 26 L80 70 L40 92 C32 86 28 78 28 70 Z" fill={shieldColor(left)} />
-        <path d="M132 70 C130 52 118 36 102 26 L80 70 L120 92 C128 86 132 78 132 70 Z" fill={shieldColor(right)} />
-        {/* hull */}
-        <path
-          d="M80 36 L92 58 L90 78 L98 96 L80 108 L62 96 L70 78 L68 58 Z"
-          fill="#0b1220"
-          stroke="#67e8f9"
-          strokeWidth="1.4"
-        />
-        <path d="M80 42 L86 56 L74 56 Z" fill="#22d3ee" opacity="0.8" />
-        <rect x="74" y="62" width="12" height="18" rx="1" fill="#164e63" />
-        <path d="M70 96 L80 104 L90 96 L86 88 L74 88 Z" fill="#155e75" />
+      <svg viewBox="0 0 160 144" className="flex-1 w-full min-h-[96px] mt-1" aria-label="Shield circle around ship">
+        <circle cx={cx} cy={cy} r={r} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="8" />
+        {arcs ? (
+          arcs.map((a) => (
+            <path
+              key={a.d}
+              d={a.d}
+              fill="none"
+              stroke={shieldStroke(a.v)}
+              strokeWidth="8"
+              strokeLinecap="butt"
+              opacity={0.25 + Math.max(0, Math.min(1, a.v)) * 0.75}
+            />
+          ))
+        ) : (
+          <circle
+            cx={cx}
+            cy={cy}
+            r={r}
+            fill="none"
+            stroke={shieldStroke(sh.level)}
+            strokeWidth="8"
+            opacity={0.25 + Math.max(0, Math.min(1, sh.level)) * 0.75}
+          />
+        )}
+        {/* Minimal ship mark: nose-up triangle, not a hull drawing. */}
+        <polygon points="80,56 90,88 70,88" fill="#0b1220" stroke="#94a3b8" strokeWidth="1.5" strokeLinejoin="round" />
       </svg>
       <div className="grid grid-cols-4 gap-1 text-[10px] text-white/50 mt-1">
         <span>F {pct(front)}</span>

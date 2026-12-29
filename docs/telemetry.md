@@ -32,7 +32,7 @@ Vehicle `annunciators` and `weapons.settings` are mapped from the proto. Annunci
 
 | Widget | Telemetry API 5.0.4 source |
 | --- | --- |
-| Shields (ship silhouette) | `vehicle.state.shields.level` + `faces` (1 bubble, 2 front/back, 4 quadrant) |
+| Shields (circle around a minimal ship mark) | `vehicle.state.shields.level` + `faces` (1 bubble, 2 front/back, 4 quadrant) |
 | Power systems (on/off gauges) | `vehicle.state.power.*` booleans (`VehiclePowerState`) |
 | Power triangle (Weapons/Shields/Engines pip) | **Unimplemented** — no analog allocation / wattage in 5.0.4 |
 | Radar / target / signatures / cargo / mining / scan / map / comms | **Unimplemented** — not in the official schema |

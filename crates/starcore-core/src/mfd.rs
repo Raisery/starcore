@@ -322,7 +322,7 @@ pub fn mfd_widget_catalog() -> Vec<MfdWidgetDef> {
             "shields",
             "Shields",
             "combat",
-            "Ship silhouette with overall shield level and per-face health (1 bubble, 2 front/back, or 4 quadrant).",
+            "Circle around a minimal ship mark; overall shield level and per-face health (1 bubble, 2 front/back, or 4 quadrant).",
             &[
                 "vehicle.state.shields.level",
                 "vehicle.state.shields.faces.0",
