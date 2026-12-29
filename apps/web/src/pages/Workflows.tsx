@@ -6,8 +6,31 @@ import { LogList } from "@/components/LogList";
 import { ParamForm, TELEMETRY_FIELDS, defaultRgbParams } from "@/components/ParamForm";
 import { useT } from "@/i18n/useT";
 import { api } from "@/lib/api";
-import type { ActionSchema, ActionSchemaBundle, ActionSpec, ConditionNode, RgbDevice, Trigger, Workflow } from "@/lib/types";
+import {
+  applyCompareFieldChange,
+  catalogFieldPaths,
+  displayValue,
+  enumOptions,
+  findField,
+  operatorsForField,
+  parseConditionValue,
+  valueKind,
+  type CmpOp,
+  type ParseFail,
+} from "@/lib/conditionValue";
+import type {
+  ActionSchema,
+  ActionSchemaBundle,
+  ActionSpec,
+  ConditionNode,
+  FieldDescriptor,
+  RgbDevice,
+  Trigger,
+  Workflow,
+} from "@/lib/types";
 import { useApp } from "@/store/useApp";
+
+type T = ReturnType<typeof useT>;
 
 export function Workflows() {
   const t = useT();
@@ -356,6 +379,134 @@ function TriggerParams({
   );
 }
 
+function FieldPicker({
+  catalog,
+  value,
+  onChange,
+}: {
+  catalog: FieldDescriptor[];
+  value: string;
+  onChange: (path: string) => void;
+}) {
+  const paths = catalogFieldPaths(catalog, TELEMETRY_FIELDS, value);
+  const desc = findField(catalog, value);
+  return (
+    <select
+      className="input font-mono text-xs"
+      value={value}
+      title={desc ? `${desc.description}${desc.unit ? ` (${desc.unit})` : ""}` : value}
+      onChange={(e) => onChange(e.target.value)}
+    >
+      {paths.map((path) => {
+        const f = findField(catalog, path);
+        return (
+          <option key={path} value={path} title={f?.description}>
+            {path}
+          </option>
+        );
+      })}
+    </select>
+  );
+}
+
+function parseFailMessage(reason: ParseFail, t: T): string {
+  switch (reason) {
+    case "thousands":
+      return t.wf.valueThousands;
+    case "integer":
+      return t.wf.valueInteger;
+    case "punctuation":
+      return t.wf.valuePunctuation;
+    default:
+      return t.wf.valueInvalid;
+  }
+}
+
+function CompareValueInput({
+  field,
+  stored,
+  onChange,
+  t,
+}: {
+  field: FieldDescriptor | undefined;
+  stored: unknown;
+  onChange: (value: unknown) => void;
+  t: T;
+}) {
+  const kind = valueKind(field);
+  const shown = displayValue(stored, field);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const text = draft ?? shown;
+
+  if (kind === "bool") {
+    const boolVal = stored === true || stored === "true";
+    return (
+      <select
+        className="input"
+        value={boolVal ? "true" : "false"}
+        onChange={(e) => onChange(e.target.value === "true")}
+      >
+        <option value="true">{t.wf.boolTrue}</option>
+        <option value="false">{t.wf.boolFalse}</option>
+      </select>
+    );
+  }
+
+  const enums = kind === "enum" ? enumOptions(field) : [];
+  if (kind === "enum" && enums.length > 0) {
+    const current = String(stored ?? "");
+    const options = enums.includes(current) || current === "" ? enums : [current, ...enums];
+    return (
+      <select className="input font-mono text-xs" value={current} onChange={(e) => onChange(e.target.value)}>
+        {options.map((name) => (
+          <option key={name} value={name}>
+            {name}
+          </option>
+        ))}
+      </select>
+    );
+  }
+
+  const unit = kind === "ratio" ? t.wf.percent : (field?.unit ?? "");
+  const inputMode = kind === "integer" ? "numeric" : kind === "string" ? "text" : "decimal";
+
+  return (
+    <div className="max-w-xs">
+      <div className="flex items-center gap-1">
+        <input
+          className="input"
+          inputMode={inputMode}
+          aria-invalid={Boolean(err)}
+          aria-label={field?.description ?? "value"}
+          value={text}
+          onChange={(e) => {
+            const raw = e.target.value;
+            const parsed = parseConditionValue(raw, field);
+            if (parsed.ok) {
+              setDraft(null);
+              setErr(null);
+              onChange(parsed.value);
+            } else if (parsed.reason === "empty") {
+              setDraft(raw);
+              setErr(null);
+            } else {
+              setDraft(raw);
+              setErr(parseFailMessage(parsed.reason, t));
+            }
+          }}
+          onBlur={() => {
+            setDraft(null);
+            setErr(null);
+          }}
+        />
+        {unit ? <span className="text-[10px] text-white/40 shrink-0">{unit}</span> : null}
+      </div>
+      {err ? <p className="text-[10px] text-orange-300 mt-0.5">{err}</p> : null}
+    </div>
+  );
+}
+
 function ConditionEditor({
   node,
   onChange,
@@ -365,6 +516,8 @@ function ConditionEditor({
   onChange: (n: ConditionNode) => void;
   schemas: ActionSchema[];
 }) {
+  const t = useT();
+  const catalog = useApp((s) => s.catalog);
   if (node.kind === "group") {
     return (
       <div className="rounded-lg border border-cyan-400/20 p-3 space-y-2">
@@ -444,36 +597,42 @@ function ConditionEditor({
     </select>
   );
   if (node.kind === "compare") {
+    const desc = findField(catalog, node.field);
+    const ops = operatorsForField(desc);
+    const shownOps: CmpOp[] = ops.includes(node.op) ? ops : [node.op, ...ops];
     return (
-      <div className="grid grid-cols-[9rem_1fr_6rem_1fr] gap-2 items-center">
-        {kindSelect}
-        <select className="input" value={node.field} onChange={(e) => onChange({ ...node, field: e.target.value })}>
-          {TELEMETRY_FIELDS.map((f) => (
-            <option key={f} value={f}>
-              {f}
-            </option>
-          ))}
-        </select>
-        <select
-          className="input"
-          value={node.op}
-          onChange={(e) => onChange({ ...node, op: e.target.value as typeof node.op })}
-        >
-          {["lt", "lte", "gt", "gte", "eq", "neq"].map((op) => (
-            <option key={op} value={op}>
-              {op}
-            </option>
-          ))}
-        </select>
-        <input
-          className="input"
-          value={String(node.value ?? "")}
-          onChange={(e) => {
-            const raw = e.target.value;
-            const n = Number(raw);
-            onChange({ ...node, value: Number.isNaN(n) || raw === "" ? raw : n });
-          }}
-        />
+      <div className="space-y-2">
+        <div className="grid grid-cols-[9rem_minmax(0,1fr)] gap-2 items-center">
+          {kindSelect}
+          <FieldPicker
+            catalog={catalog}
+            value={node.field}
+            onChange={(field) =>
+              onChange({ kind: "compare", ...applyCompareFieldChange(field, node.op, catalog) })
+            }
+          />
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-[9rem_14rem_minmax(0,1fr)] gap-2 items-start">
+          <div className="hidden sm:block" aria-hidden />
+          <select
+            className="input"
+            value={node.op}
+            onChange={(e) => onChange({ ...node, op: e.target.value as CmpOp })}
+          >
+            {shownOps.map((op) => (
+              <option key={op} value={op}>
+                {t.wf.ops[op]}
+              </option>
+            ))}
+          </select>
+          <CompareValueInput
+            key={node.field}
+            field={desc}
+            stored={node.value}
+            t={t}
+            onChange={(value) => onChange({ ...node, value })}
+          />
+        </div>
       </div>
     );
   }
@@ -481,13 +640,11 @@ function ConditionEditor({
     return (
       <div className="grid grid-cols-[9rem_1fr_1fr] gap-2 items-center">
         {kindSelect}
-        <select className="input" value={node.field} onChange={(e) => onChange({ ...node, field: e.target.value })}>
-          {TELEMETRY_FIELDS.map((f) => (
-            <option key={f} value={f}>
-              {f}
-            </option>
-          ))}
-        </select>
+        <FieldPicker
+          catalog={catalog}
+          value={node.field}
+          onChange={(field) => onChange({ ...node, field })}
+        />
         <input
           className="input"
           placeholder="a, b, c"
@@ -510,13 +667,11 @@ function ConditionEditor({
     return (
       <div className="grid grid-cols-[9rem_1fr] gap-2 items-center">
         {kindSelect}
-        <select className="input" value={node.field} onChange={(e) => onChange({ ...node, field: e.target.value })}>
-          {TELEMETRY_FIELDS.map((f) => (
-            <option key={f} value={f}>
-              {f}
-            </option>
-          ))}
-        </select>
+        <FieldPicker
+          catalog={catalog}
+          value={node.field}
+          onChange={(field) => onChange({ ...node, field })}
+        />
       </div>
     );
   }
