@@ -146,6 +146,7 @@ fn send_feature_native(path: &str, report: &[u8]) -> Result<(), String> {
         return Err(format!("report is {} bytes, Python sends {REPORT_LEN}", report.len()));
     }
     let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+    // windows-sys 0.48: HANDLE is isize (not *mut c_void). hTemplateFile is HANDLE, so 0 not null_mut().
     let handle = unsafe {
         CreateFileW(
             wide.as_ptr(),
@@ -154,16 +155,16 @@ fn send_feature_native(path: &str, report: &[u8]) -> Result<(), String> {
             std::ptr::null(),
             OPEN_EXISTING,
             0,
-            std::ptr::null_mut(),
+            0,
         )
     };
-    if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+    if handle == INVALID_HANDLE_VALUE || handle == 0 {
         let err = unsafe { GetLastError() };
         return Err(format!(
             "CreateFileW MI_01 failed ({path}) winerr {err}. Close VPC Configuration / Gremlin; allow StarCore.exe on MI_01 in HidHide."
         ));
     }
-    let ok = unsafe { HidD_SetFeature(handle, report.as_ptr() as *const _, REPORT_LEN as u32) };
+    let ok = unsafe { HidD_SetFeature(handle, report.as_ptr() as *const core::ffi::c_void, REPORT_LEN as u32) };
     let err = unsafe { GetLastError() };
     unsafe { CloseHandle(handle) };
     if ok == 0 {
