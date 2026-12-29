@@ -184,6 +184,8 @@ There is **no public VIRPIL LED SDK**. StarCore talks USB HID Feature reports on
 1. `cargo test -p starcore-server` — captured red packet `02 67 00 … 83 … F0`, MI_01 path filter, fake HID (no stick required).
 2. With the stick: Lighting Studio → **Save & discover**. A connected device `virpil:3344:83e8` (left) / `virpil:3344:43e8` (right) should appear. Preview zone **All grip LEDs**.
 3. Workflow action `rgb.set` — Workflow Studio builds a **form** from the lighting module schema (`GET /api/action-schema`): device and zone dropdowns (same ids as Lighting Studio), effect, color picker, brightness. JSON is **Advanced JSON** / export only. Pick `virpil:3344:83e8` (left) or `virpil:3344:43e8` (right). `effect` **static** for a solid color. **Save**, then **Test** — Test is player intent and drops the Lighting Studio `__preview__` lease so the stick actually receives the workflow packet (preview used priority 10 000 and used to swallow workflow priority 0). If `deviceId` is omitted, `rgb.set` targets every discovered VIRPIL stick, not the virtual keyboard.
+
+   Put **`rgb.restore`** in **On-exit actions**. When conditions leave (or after Test, on the next telemetry tick if the condition is already false), the engine drops the workflow lease **and** any `__preview__` overlay, then HID-sends the previous stack (or idle `#16324a` at 0.35 — same packet path as Lighting Studio **Restore idle**). Restore idle still clears every lease immediately.
 4. Lighting Studio defaults to the VIRPIL stick when one is discovered (not the virtual keyboard). **Send raw VPC packet** logs the HID **MI_01** path and the 38-byte hex. It must match Python `build_report("FF","00","00")`:
 
 ```

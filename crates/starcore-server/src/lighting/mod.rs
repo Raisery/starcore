@@ -249,6 +249,8 @@ impl LightingEngine {
     pub async fn restore_workflow(&self, workflow_id: &str) -> Result<ActionOutcome, CoreError> {
         let plans = {
             let mut g = self.inner.lock().unwrap();
+            // Studio preview (priority 10_000) must not sit on top of the restored stack.
+            drop_preview_leases(&mut g);
             let ids: Vec<String> = g.devices.keys().cloned().collect();
             for id in &ids {
                 if let Some(dev) = g.devices.get_mut(id) {
@@ -259,19 +261,33 @@ impl LightingEngine {
                     recompute(dev);
                 }
             }
+            // Same HID path as Lighting Studio "Restore idle": do not skip-identical on the old zone key.
+            for id in &ids {
+                forget_device_sends(&mut g, id);
+            }
             ids.iter()
                 .filter_map(|id| hardware_plan(&g, id, None, self.origin))
                 .collect::<Vec<_>>()
         };
+        let mut sent = 0usize;
+        let mut last_err: Option<String> = None;
         for plan in plans {
-            let _ = self.dispatch(Some(plan), "rgb.restore", "restored").await;
+            match self.dispatch(Some(plan), "rgb.restore", "restored").await {
+                Ok(out) if out.ok && !out.skipped => sent += 1,
+                Ok(out) if !out.ok => last_err = Some(out.message),
+                Err(e) => last_err = Some(e.to_string()),
+                _ => {}
+            }
         }
         self.publish();
+        let ok = last_err.is_none();
+        let skipped = sent == 0 && ok;
         Ok(ActionOutcome {
             action_id: "rgb.restore".into(),
-            ok: true,
-            message: format!("restored lighting after workflow {workflow_id}"),
-            skipped: false,
+            ok,
+            message: last_err
+                .unwrap_or_else(|| format!("restored lighting after workflow {workflow_id} ({sent} devices)")),
+            skipped,
         })
     }
 
@@ -639,6 +655,11 @@ fn forget_last_sent(g: &mut EngineState, device_id: &str, zone: Option<&str>) {
     if let Some(z) = zone {
         g.last_sent.remove(&format!("{device_id}#{z}"));
     }
+}
+
+fn forget_device_sends(g: &mut EngineState, device_id: &str) {
+    let prefix = format!("{device_id}#");
+    g.last_sent.retain(|k, _| k != device_id && !k.starts_with(&prefix));
 }
 
 fn recompute(dev: &mut LightingDevice) {
@@ -1371,6 +1392,98 @@ mod tests {
             .stack;
         assert!(stack.iter().all(|l| l.workflow_id.as_deref() != Some("__preview__")));
         assert_eq!(stack.last().unwrap().workflow_id.as_deref(), Some("wf"));
+    }
+
+    #[tokio::test]
+    async fn restore_drops_preview_and_sends_previous() {
+        let hid = super::virpil::FakeVirpilHid::alpha_stick();
+        let engine = LightingEngine::with_backends(
+            EventBus::new(),
+            vec![Arc::new(super::virpil::VirpilBackend::with_hid(hid.clone())) as Arc<dyn LightingBackend>],
+        );
+        engine.discover().await;
+        engine
+            .apply("virpil:3344:83e8", Some("grip"), lease("low", 10, "#00ff00"))
+            .await
+            .unwrap();
+        engine
+            .apply("virpil:3344:83e8", Some("grip"), lease("high", 90, "#ff0000"))
+            .await
+            .unwrap();
+        engine
+            .preview(
+                "virpil:3344:83e8",
+                Some("grip"),
+                AppliedEffect {
+                    kind: EffectKind::Static,
+                    color: "#00ffff".into(),
+                    brightness: 1.0,
+                    speed_ms: 700,
+                },
+            )
+            .await
+            .unwrap();
+        let before = hid.sent.lock().unwrap().len();
+        let out = engine.restore_workflow("high").await.unwrap();
+        assert!(out.ok, "{}", out.message);
+        let snap = engine
+            .snapshot()
+            .devices
+            .into_iter()
+            .find(|d| d.id == "virpil:3344:83e8")
+            .unwrap();
+        assert_eq!(snap.current.color, "#00ff00");
+        assert!(snap
+            .stack
+            .iter()
+            .all(|l| l.workflow_id.as_deref() != Some("__preview__")));
+        assert!(snap.stack.iter().all(|l| l.workflow_id.as_deref() != Some("high")));
+        let sent = hid.sent.lock().unwrap();
+        assert!(sent.len() > before, "restore must HID-send even if preview was on top");
+        let last = &sent[sent.len() - 1].1;
+        assert!(
+            !last[5..=36].iter().all(|&b| b == 0x83),
+            "must not leave workflow/preview red on the stick"
+        );
+    }
+
+    #[tokio::test]
+    async fn restore_after_rgb_set_sends_idle_like_studio() {
+        let hid = super::virpil::FakeVirpilHid::alpha_stick();
+        let engine = LightingEngine::with_backends(
+            EventBus::new(),
+            vec![Arc::new(super::virpil::VirpilBackend::with_hid(hid.clone())) as Arc<dyn LightingBackend>],
+        );
+        engine.discover().await;
+        let spec = ActionSpec {
+            id: "a".into(),
+            kind: "rgb.set".into(),
+            params: serde_json::json!({
+                "deviceId": "virpil:3344:83e8",
+                "zone": "grip",
+                "color": "#ff0000",
+                "effect": "static",
+                "brightness": 1
+            }),
+        };
+        engine
+            .execute(&spec, &rgb_ctx("wf", &spec, 0, ExecSource::PlayerIntent))
+            .await
+            .unwrap();
+        engine.restore_workflow("wf").await.unwrap();
+        let snap = engine
+            .snapshot()
+            .devices
+            .into_iter()
+            .find(|d| d.id == "virpil:3344:83e8")
+            .unwrap();
+        assert_eq!(snap.current.color, "#16324a");
+        assert!(snap.stack.is_empty());
+        let last = hid.sent.lock().unwrap().last().cloned().unwrap();
+        assert!(
+            !last.1[5..=36].iter().all(|&b| b == 0x83),
+            "idle after restore, not workflow red"
+        );
     }
 
     #[tokio::test]

@@ -125,19 +125,32 @@ impl WorkflowRuntime {
         self.tick(snap, Some(button_id)).await
     }
 
-    pub async fn run_manual(&self, id: &str, snap: TelemetrySnapshot, source: ExecSource) -> Result<Vec<ActionOutcome>, CoreError> {
-        let wf = self
-            .get(id)
-            .await
-            .ok_or_else(|| CoreError::msg("workflow not found"))?;
-        if matches!(wf.trigger, Trigger::Voice | Trigger::HotasButton | Trigger::KeyboardShortcut | Trigger::ApiEvent)
-        {
+    pub async fn run_manual(
+        &self,
+        id: &str,
+        snap: TelemetrySnapshot,
+        source: ExecSource,
+    ) -> Result<Vec<ActionOutcome>, CoreError> {
+        let wf = self.get(id).await.ok_or_else(|| CoreError::msg("workflow not found"))?;
+        if matches!(
+            wf.trigger,
+            Trigger::Voice | Trigger::HotasButton | Trigger::KeyboardShortcut | Trigger::ApiEvent
+        ) {
             return Err(CoreError::NotImplemented(format!(
                 "trigger {:?} is not implemented",
                 trigger_name(&wf.trigger)
             )));
         }
-        self.execute_actions(&wf, &wf.actions, &snap, source).await
+        let out = self.execute_actions(&wf, &wf.actions, &snap, source).await?;
+        {
+            // Test / dashboard button: mark entered so On Exit (rgb.restore) runs when
+            // conditions later become false — even for Manual mode, which never "enters" on telemetry.
+            let mut inner = self.inner.write().await;
+            let st = inner.state.entry(id.to_string()).or_default();
+            st.condition_true = true;
+            st.last_fired = Some(Instant::now());
+        }
+        Ok(out)
     }
 
     async fn tick(&self, snap: TelemetrySnapshot, button: Option<&str>) -> TickResult {
@@ -167,7 +180,14 @@ impl WorkflowRuntime {
                 continue;
             }
 
-            let trigger_ok = trigger_matches(&wf.trigger, &snap, previous.as_ref(), button, connect_edge, disconnect_edge);
+            let trigger_ok = trigger_matches(
+                &wf.trigger,
+                &snap,
+                previous.as_ref(),
+                button,
+                connect_edge,
+                disconnect_edge,
+            );
 
             let (prev_true, once_done, cooldown_ok, timer_due) = {
                 let inner = self.inner.read().await;
@@ -245,8 +265,16 @@ impl WorkflowRuntime {
                     if cond && !once_done && trigger_ok {
                         should_run = true;
                     }
+                    if !cond && prev_true {
+                        should_exit = true;
+                    }
                 }
-                ExecutionMode::Manual => {}
+                ExecutionMode::Manual => {
+                    // Actions run via Test / dashboard. Drop RGB leases when conditions leave.
+                    if !cond && prev_true {
+                        should_exit = true;
+                    }
+                }
             }
 
             if should_run && !cooldown_ok {
@@ -255,7 +283,10 @@ impl WorkflowRuntime {
             }
 
             if should_run {
-                match self.execute_actions(&wf, &wf.actions, &snap, ExecSource::Automatic).await {
+                match self
+                    .execute_actions(&wf, &wf.actions, &snap, ExecSource::Automatic)
+                    .await
+                {
                     Ok(_) => {
                         fired.push(wf.id.clone());
                         self.log(Some(&wf), "entered", "actions dispatched", true);
@@ -375,7 +406,10 @@ impl WorkflowRuntime {
                     interpolated_params: spec.params.clone(),
                 };
 
-                let executor = self.executors.iter().find(|e| e.action_ids().iter().any(|k| k == &action.kind));
+                let executor = self
+                    .executors
+                    .iter()
+                    .find(|e| e.action_ids().iter().any(|k| k == &action.kind));
                 let outcome = match executor {
                     Some(ex) => ex.execute(&spec, &ctx).await?,
                     None => ActionOutcome {
@@ -528,8 +562,24 @@ mod tests {
 
     fn patch(sim: &Simulator, fuel: f64, alt: f64) -> TelemetrySnapshot {
         let mut snap = sim.snapshot();
-        snap.vehicle.as_mut().unwrap().state.flight.as_mut().unwrap().instruments.hydrogen_fuel = fuel;
-        snap.vehicle.as_mut().unwrap().state.flight.as_mut().unwrap().instruments.altitude = Some(alt);
+        snap.vehicle
+            .as_mut()
+            .unwrap()
+            .state
+            .flight
+            .as_mut()
+            .unwrap()
+            .instruments
+            .hydrogen_fuel = fuel;
+        snap.vehicle
+            .as_mut()
+            .unwrap()
+            .state
+            .flight
+            .as_mut()
+            .unwrap()
+            .instruments
+            .altitude = Some(alt);
         snap.meta.connected = true;
         snap
     }
@@ -552,6 +602,27 @@ mod tests {
         assert_eq!(r3.exited, vec!["fuel".to_string()]);
         let calls = rec.calls.lock().unwrap().clone();
         assert_eq!(calls, vec!["notify.show".to_string(), "rgb.restore".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn test_then_false_conditions_runs_on_exit_restore() {
+        let rec = Arc::new(RecordingExecutor {
+            kinds: vec!["notify.show".into(), "rgb.restore".into()],
+            calls: Default::default(),
+        });
+        let rt = WorkflowRuntime::new(EventBus::new(), vec![rec.clone()]);
+        rt.upsert(fuel_warning(ExecutionMode::Manual)).await;
+        let sim = Simulator::new();
+        rt.run_manual("fuel", patch(&sim, 0.5, 0.0), ExecSource::PlayerIntent)
+            .await
+            .unwrap();
+        assert_eq!(rec.calls.lock().unwrap().clone(), vec!["notify.show".to_string()]);
+        let r = rt.on_telemetry(patch(&sim, 0.5, 0.0)).await;
+        assert_eq!(r.exited, vec!["fuel".to_string()]);
+        assert_eq!(
+            rec.calls.lock().unwrap().clone(),
+            vec!["notify.show".to_string(), "rgb.restore".to_string()]
+        );
     }
 
     #[tokio::test]
@@ -613,4 +684,3 @@ mod tests {
         assert!(r.fired.is_empty());
     }
 }
-

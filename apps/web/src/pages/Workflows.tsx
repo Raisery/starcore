@@ -119,7 +119,7 @@ function Editor({ wf }: { wf: Workflow }) {
               setMsg(
                 fail
                   ? `Test: ${fail.message ?? "action failed"}`
-                  : `Test dispatched ${outcomes.length} actions (player intent). Use Restore idle lighting to clear RGB.`,
+                  : `Test: ${outcomes.length} actions (player intent). On Exit (rgb.restore) runs when conditions become false. Lighting Studio → Restore idle forces idle now.`,
               );
             })()
           }
